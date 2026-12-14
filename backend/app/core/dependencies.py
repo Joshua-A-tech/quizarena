@@ -2,10 +2,12 @@ from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from app.db.session import SessionLocal
+from app.db.tenant import set_tenant_context
 from app.core.security import decode_token
 from app.models import User, Membership, PlatformUser
 
 bearer = HTTPBearer(auto_error=False)
+
 
 def get_db():
     db = SessionLocal()
@@ -13,6 +15,7 @@ def get_db():
         yield db
     finally:
         db.close()
+
 
 def token_payload(credentials: HTTPAuthorizationCredentials = Depends(bearer)):
     if not credentials:
@@ -23,6 +26,16 @@ def token_payload(credentials: HTTPAuthorizationCredentials = Depends(bearer)):
         raise HTTPException(401, "Invalid or expired token")
     return payload
 
+
+def optional_token_payload(credentials: HTTPAuthorizationCredentials = Depends(bearer)):
+    if not credentials:
+        return None
+    try:
+        return decode_token(credentials.credentials)
+    except Exception:
+        return None
+
+
 def current_user(payload=Depends(token_payload), db: Session = Depends(get_db)):
     if payload.get("type") != "admin":
         raise HTTPException(401, "Invalid administrator token")
@@ -30,6 +43,7 @@ def current_user(payload=Depends(token_payload), db: Session = Depends(get_db)):
     if not user or not user.is_active:
         raise HTTPException(401, "Inactive or unknown user")
     return user
+
 
 def current_platform_user(payload=Depends(token_payload), db: Session = Depends(get_db)):
     if payload.get("type") != "platform":
@@ -39,7 +53,9 @@ def current_platform_user(payload=Depends(token_payload), db: Session = Depends(
         raise HTTPException(401, "Inactive or unknown platform user")
     return user
 
+
 def organization_membership(organization_id: str, user: User, db: Session, roles=None):
+    set_tenant_context(db, organization_id)
     membership = db.query(Membership).filter_by(
         organization_id=organization_id, user_id=user.id, is_active=True
     ).first()
