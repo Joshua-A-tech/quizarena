@@ -1,8 +1,9 @@
 import json
 import pytest
 import httpx
-from app.ai.base import AIProviderRateLimitError, AIProviderTimeoutError
+from app.ai.base import AIProviderConfigError, AIProviderRateLimitError, AIProviderTimeoutError
 from app.ai.extractor import DocumentExtractionError, extract_from_text, extract_from_upload
+from app.ai.registry import get_provider
 from app.ai.providers.anthropic import AnthropicProvider
 from app.ai.providers.gemini import GeminiProvider
 from app.ai.providers.openai_compatible import OpenAICompatibleProvider
@@ -22,6 +23,12 @@ from app.models import (
     QuestionOption,
     User,
 )
+
+
+def test_mock_provider_is_rejected_in_production(monkeypatch):
+    monkeypatch.setattr(settings, "environment", "production")
+    with pytest.raises(AIProviderConfigError, match="disabled in production"):
+        get_provider("mock")
 
 
 def _build_minimal_pdf(text: str) -> bytes:

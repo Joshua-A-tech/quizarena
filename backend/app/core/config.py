@@ -23,10 +23,12 @@ class Settings(BaseSettings):
     bootstrap_admin_email: str = "admin@example.com"
     bootstrap_admin_password: str = "CHANGE_ME_NOW"
     frontend_url: str = "http://localhost:5173"
+    cors_origins: str = ""
 
     # AI Question Generation settings
     ai_default_provider: str = "mock"
     ai_allow_provider_override: bool = True
+    ai_mock_fallback_enabled: bool = True
     ai_timeout_seconds: int = 30
     ai_max_questions_per_generation: int = 20
     ai_max_file_size_bytes: int = 5 * 1024 * 1024
@@ -58,7 +60,57 @@ class Settings(BaseSettings):
             for value, name in insecure.items():
                 if getattr(self, "secret_key" if name == "SECRET_KEY" else "bootstrap_admin_password") == value:
                     raise ValueError(f"Set a strong {name} before starting in production")
+            if len(self.secret_key) < 32:
+                raise ValueError("SECRET_KEY must be at least 32 characters in production")
+            if len(self.bootstrap_admin_password) < 16:
+                raise ValueError("BOOTSTRAP_ADMIN_PASSWORD must be at least 16 characters in production")
+            if self.bootstrap_admin_email.strip().lower() == "admin@example.com":
+                raise ValueError("Set a non-default BOOTSTRAP_ADMIN_EMAIL in production")
+            if not self.database_url.lower().startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
+                raise ValueError("DATABASE_URL must use PostgreSQL in production")
+            if not self.redis_url.lower().startswith(("redis://", "rediss://")) or any(
+                host in self.redis_url.lower() for host in ("localhost", "127.0.0.1", "[::1]")
+            ):
+                raise ValueError("Set REDIS_URL to the production Redis service")
+            if not self.frontend_url.lower().startswith("https://"):
+                raise ValueError("FRONTEND_URL must use HTTPS in production")
+            origins = [
+                origin.strip()
+                for origin in self.cors_origins.split(",")
+                if origin.strip()
+            ] or [self.frontend_url]
+            if any(not origin.lower().startswith("https://") or origin == "*" for origin in origins):
+                raise ValueError("CORS_ORIGINS must contain only HTTPS origins in production")
+            if self.ai_default_provider.strip().lower() != "gemini":
+                raise ValueError("AI_DEFAULT_PROVIDER must be gemini in production")
+            if not self.gemini_api_key.strip():
+                raise ValueError("GEMINI_API_KEY is required in production")
+            if self.ai_allow_provider_override:
+                raise ValueError("AI_ALLOW_PROVIDER_OVERRIDE must be false in production")
+            if self.ai_mock_fallback_enabled:
+                raise ValueError("AI_MOCK_FALLBACK_ENABLED must be false in production")
         return self
 
 
 settings = Settings()
+
+
+def allowed_cors_origins() -> list[str]:
+    configured = [origin.strip().rstrip("/") for origin in settings.cors_origins.split(",") if origin.strip()]
+    if configured:
+        return configured
+    return [settings.frontend_url.rstrip("/")]
+
+
+def sqlalchemy_database_url() -> str:
+    """Normalize Render's PostgreSQL URL for the installed psycopg 3 driver."""
+    url = settings.database_url.strip()
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://"):]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    if settings.environment.lower() == "production" and url.startswith("postgresql+psycopg://"):
+        separator = "&" if "?" in url else "?"
+        if "sslmode=" not in url:
+            url += f"{separator}sslmode=require"
+    return url

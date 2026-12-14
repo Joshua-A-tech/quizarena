@@ -66,7 +66,8 @@ class RateLimiter:
             except HTTPException:
                 raise
             except (RedisError, OSError, RuntimeError):
-                pass
+                if settings.environment.lower() == "production":
+                    raise HTTPException(503, "Rate limiting service is unavailable")
 
         with self._lock:
             q = self._buckets[key]

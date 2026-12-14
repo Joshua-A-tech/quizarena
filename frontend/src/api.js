@@ -1,6 +1,13 @@
 import axios from 'axios'
 
-const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
+const configuredApiBase = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL
+if (import.meta.env.PROD && (!configuredApiBase || !configuredApiBase.startsWith('https://'))) {
+  throw new Error('Production requires VITE_API_BASE_URL to be an HTTPS URL')
+}
+const normalizedApiBase = configuredApiBase || 'http://localhost:8000'
+const baseURL = normalizedApiBase.replace(/\/+$/, '').endsWith('/api/v1')
+  ? normalizedApiBase.replace(/\/+$/, '')
+  : `${normalizedApiBase.replace(/\/+$/, '')}/api/v1`
 const api = axios.create({ baseURL })
 
 api.interceptors.request.use((config) => {

@@ -2,7 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { CheckCircle2, Clock, Eye, Radio, Trophy, XCircle } from 'lucide-react'
 import api, { wsUrlForSession } from '../api'
-import { Alert, PageTitle, Shell, buttonClass, errorText, secondaryButtonClass } from '../components/ui'
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  DataTable,
+  PageTitle,
+  Shell,
+  errorText,
+  secondaryButtonClass,
+} from '../components/ui'
 
 export default function Arena() {
   const { sessionId } = useParams()
@@ -209,147 +221,237 @@ export default function Arena() {
   const currentAnswerResult = question && reveal ? myAnswers[question.question_id] : null
   const canPlay = !isSpectator && Boolean(token)
 
+  const statusBadgeVariant =
+    status === 'live' ? 'success' : status === 'paused' ? 'warning' : status === 'completed' ? 'navy' : 'neutral'
+
   return (
     <Shell>
       <div className="mx-auto max-w-3xl">
         <PageTitle
-          title={isSpectator ? 'Live arena (Spectator)' : 'Live arena'}
-          subtitle={`Session ${sessionId}`}
+          title={isSpectator ? 'Live Arena (Spectator)' : 'Live Arena'}
+          subtitle={`Session ID: ${sessionId}`}
           action={
-            <div className="flex items-center gap-2">
+            <>
               {secondsLeft !== null && status === 'live' && (
-                <span className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold ${secondsLeft <= 5 ? 'border-red-500/40 bg-red-500/10 text-red-300' : 'border-amber-500/40 bg-amber-500/10 text-amber-300'}`}>
-                  <Clock size={13} /> {secondsLeft}s
-                </span>
+                <Badge variant={secondsLeft <= 5 ? 'danger' : 'navy'} className="!px-3 !py-1 !text-xs">
+                  <Clock size={13} /> {secondsLeft}s remaining
+                </Badge>
               )}
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs uppercase text-emerald-300">
+              <Badge variant={statusBadgeVariant} className="!px-3 !py-1 uppercase">
                 {status}
-              </span>
-            </div>
+              </Badge>
+            </>
           }
         />
 
         {!canPlay && status !== 'completed' && (
-          <div className="mb-4 flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-sm text-slate-300">
-            <span className="flex items-center gap-2"><Eye size={16} className="text-amber-400" /> Spectator view — live questions, reveals, and rankings update automatically.</span>
-            <Link to="/join" className={secondaryButtonClass}>Join as player</Link>
-          </div>
+          <Card className="mb-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm text-[#686868]">
+              <span className="flex items-center gap-2">
+                <Eye size={16} className="text-[#477C76]" />
+                Spectator view — questions, reveals, and leaderboard updates stream automatically.
+              </span>
+              <Link to="/join" className={secondaryButtonClass}>
+                Join as player
+              </Link>
+            </div>
+          </Card>
         )}
 
         {status === 'completed' ? (
-          <div className="rounded-3xl border border-amber-500/30 bg-slate-900 p-8">
-            <div className="mb-6 flex items-center gap-3">
-              <Trophy className="text-amber-400" size={28} />
-              <div>
-                <h2 className="text-2xl font-black">Final Results</h2>
-                <p className="text-sm text-slate-400">Competition completed</p>
-              </div>
-            </div>
-            {finalResults.length === 0 ? (
-              <p className="text-slate-400">No scores recorded.</p>
-            ) : (
-              <div className="space-y-2">
-                {finalResults.map((row) => (
-                  <div key={row.rank} className={`flex items-center justify-between rounded-xl px-4 py-3 ${row.rank <= 3 ? 'border border-amber-500/30 bg-amber-500/10' : 'bg-slate-950'}`}>
-                    <div>
-                      <span className="font-bold">#{row.rank} {row.display_name}</span>
-                      <span className="ml-3 text-xs text-slate-400">{row.correct_answers} correct · best streak {row.longest_streak}</span>
-                    </div>
-                    <strong className="text-amber-300">{row.points} pts</strong>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <Card>
+            <CardHeader
+              title="Final Results"
+              description="Competition completed. Official server-validated standings."
+              action={<Trophy size={20} className="text-[#253B53]" />}
+            />
+            <CardBody>
+              {finalResults.length === 0 ? (
+                <p className="text-sm text-[#686868]">No participant scores were recorded for this session.</p>
+              ) : (
+                <DataTable
+                  rows={finalResults}
+                  rowKey={(row) => row.rank}
+                  columns={[
+                    {
+                      key: 'rank',
+                      header: 'Rank',
+                      render: (row) => (
+                        <span className="font-semibold text-[#242424]">
+                          #{row.rank}
+                        </span>
+                      ),
+                    },
+                    {
+                      key: 'name',
+                      header: 'Participant',
+                      render: (row) => <span className="font-medium text-[#242424]">{row.display_name}</span>,
+                    },
+                    {
+                      key: 'correct',
+                      header: 'Correct',
+                      render: (row) => <span className="text-[#686868]">{row.correct_answers}</span>,
+                    },
+                    {
+                      key: 'streak',
+                      header: 'Best Streak',
+                      render: (row) => <span className="text-[#686868]">{row.longest_streak}</span>,
+                    },
+                    {
+                      key: 'points',
+                      header: 'Score',
+                      headerClass: 'text-right',
+                      cellClass: 'text-right',
+                      render: (row) => <strong className="text-[#253B53]">{row.points} pts</strong>,
+                    },
+                  ]}
+                />
+              )}
+            </CardBody>
+          </Card>
         ) : question ? (
-          <form onSubmit={submit} className="rounded-3xl border border-slate-800 bg-slate-900 p-8">
-            <div className="mb-2 flex items-center justify-between text-xs uppercase tracking-wider text-slate-400">
-              <span>{question.category || 'Trivia'} · {question.difficulty || 'medium'}</span>
-              {question.sequence && <span>Question #{question.sequence}</span>}
-            </div>
-            <h2 className="text-2xl font-bold">{question.text}</h2>
-            <div className="mt-6 grid gap-3 md:grid-cols-2">
-              {question.options.map((option) => {
-                const isCorrectOpt = reveal?.correct_option_id === option.id
-                const isWrongPick = reveal && selected === option.id && !isCorrectOpt
-                let cardStyle = 'border-slate-700 bg-slate-950'
-                if (isCorrectOpt) cardStyle = 'border-emerald-400 bg-emerald-500/15'
-                else if (isWrongPick) cardStyle = 'border-red-400 bg-red-500/15'
-                else if (selected === option.id) cardStyle = 'border-amber-400 bg-amber-400/10'
+          <Card>
+            <CardBody className="p-6 sm:p-8">
+              <form onSubmit={submit}>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#686868]">
+                  <span className="font-medium">
+                    {question.category || 'Trivia'} · {question.difficulty || 'medium'}
+                  </span>
+                  {question.sequence && <Badge variant="neutral">Question {question.sequence}</Badge>}
+                </div>
 
-                return (
-                  <label key={option.id} className={`flex cursor-pointer items-center justify-between rounded-xl border p-4 ${cardStyle}`}>
-                    <span>
-                      {canPlay && !reveal && (
-                        <input
-                          type="radio"
-                          name="answer"
-                          value={option.id}
-                          checked={selected === option.id}
-                          disabled={submittedForQuestion === question.question_id || status !== 'live'}
-                          onChange={() => setSelected(option.id)}
-                          className="mr-3"
-                        />
-                      )}
-                      {option.text}
-                    </span>
-                    {isCorrectOpt && <CheckCircle2 className="text-emerald-400" size={18} />}
-                    {isWrongPick && <XCircle className="text-red-400" size={18} />}
-                  </label>
-                )
-              })}
-            </div>
+                <h2 className="text-xl font-semibold leading-snug text-[#242424] sm:text-2xl">{question.text}</h2>
 
-            {reveal && (
-              <div className="mt-6 rounded-2xl border border-slate-700 bg-slate-950 p-4 text-sm">
-                <p className="font-semibold text-amber-300">Answer revealed</p>
-                {reveal.explanation && <p className="mt-1 text-slate-300">{reveal.explanation}</p>}
-                {currentAnswerResult && (
-                  <p className="mt-2 font-semibold text-emerald-300">
-                    {currentAnswerResult.is_correct
-                      ? `Correct! +${currentAnswerResult.points_awarded} points`
-                      : 'Incorrect (+0 points)'}
-                  </p>
+                <div className="mt-6 grid gap-3 md:grid-cols-2">
+                  {question.options.map((option) => {
+                    const isCorrectOpt = reveal?.correct_option_id === option.id
+                    const isWrongPick = reveal && selected === option.id && !isCorrectOpt
+                    let cardStyle = 'border-[#D9D5CB] bg-white hover:bg-[#FAF9F6]'
+                    if (isCorrectOpt) cardStyle = 'border-[#34785B] bg-[#34785B]/8'
+                    else if (isWrongPick) cardStyle = 'border-[#B94A48] bg-[#B94A48]/8'
+                    else if (selected === option.id) cardStyle = 'border-[#253B53] bg-[#253B53]/5 ring-1 ring-[#253B53]'
+
+                    return (
+                      <label
+                        key={option.id}
+                        className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-4 text-sm transition-colors ${cardStyle}`}
+                      >
+                        <span className="flex items-center gap-3 text-[#242424]">
+                          {canPlay && !reveal && (
+                            <input
+                              type="radio"
+                              name="answer"
+                              value={option.id}
+                              checked={selected === option.id}
+                              disabled={submittedForQuestion === question.question_id || status !== 'live'}
+                              onChange={() => setSelected(option.id)}
+                              className="h-4 w-4 accent-[#253B53]"
+                            />
+                          )}
+                          <span className="font-medium">{option.text}</span>
+                        </span>
+                        {isCorrectOpt && (
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#34785B]">
+                            <CheckCircle2 size={16} /> Correct
+                          </span>
+                        )}
+                        {isWrongPick && (
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#B94A48]">
+                            <XCircle size={16} /> Your pick
+                          </span>
+                        )}
+                      </label>
+                    )
+                  })}
+                </div>
+
+                {reveal && (
+                  <div className="mt-6 rounded-lg border border-[#E7E4DC] bg-[#FAF9F6] p-4 text-sm">
+                    <p className="font-semibold text-[#242424]">Answer revealed</p>
+                    {reveal.explanation && <p className="mt-1 text-[#686868]">{reveal.explanation}</p>}
+                    {currentAnswerResult && (
+                      <p
+                        className={`mt-2 font-medium ${
+                          currentAnswerResult.is_correct ? 'text-[#34785B]' : 'text-[#B94A48]'
+                        }`}
+                      >
+                        {currentAnswerResult.is_correct
+                          ? `Correct — +${currentAnswerResult.points_awarded} points`
+                          : 'Incorrect — +0 points'}
+                      </p>
+                    )}
+                  </div>
                 )}
-              </div>
-            )}
 
-            {canPlay && !reveal && (
-              <button
-                disabled={!selected || submittedForQuestion === question.question_id || status !== 'live'}
-                className={`mt-6 w-full ${buttonClass}`}
-              >
-                {submittedForQuestion === question.question_id ? 'Answer submitted' : status === 'paused' ? 'Session paused' : 'Submit answer'}
-              </button>
-            )}
-          </form>
+                {canPlay && !reveal && (
+                  <Button
+                    type="submit"
+                    disabled={!selected || submittedForQuestion === question.question_id || status !== 'live'}
+                    className="mt-6 w-full !h-10"
+                  >
+                    {submittedForQuestion === question.question_id
+                      ? 'Answer submitted'
+                      : status === 'paused'
+                      ? 'Session paused'
+                      : 'Submit answer'}
+                  </Button>
+                )}
+              </form>
+            </CardBody>
+          </Card>
         ) : (
-          <div className="rounded-3xl border border-slate-800 bg-slate-900 p-12 text-center">
-            <Radio className="mx-auto mb-4 text-amber-400" />
-            <h2 className="text-xl font-bold">
-              {status === 'paused' ? 'Session paused' : 'Waiting for the host'}
-            </h2>
-            <p className="mt-2 text-slate-400">
-              This arena updates automatically when a question is released.
-            </p>
-          </div>
+          <Card>
+            <CardBody className="py-12 text-center">
+              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-[#E7E4DC] bg-[#F3F1EB] text-[#253B53]">
+                <Radio size={18} />
+              </div>
+              <h2 className="text-base font-semibold text-[#242424]">
+                {status === 'paused' ? 'Session paused' : 'Waiting for the host'}
+              </h2>
+              <p className="mt-1 text-sm text-[#686868]">
+                This screen updates automatically as soon as the host releases the next question.
+              </p>
+            </CardBody>
+          </Card>
         )}
 
         <Alert error={error} message={message} />
 
         {leaderboard.length > 0 && status !== 'completed' && (
-          <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
-            <h2 className="mb-4 font-bold">Live Leaderboard</h2>
-            {leaderboard.map((row) => (
-              <div key={row.rank} className="flex justify-between border-b border-slate-800 py-3 last:border-0">
-                <span>
-                  {row.rank}. {row.display_name}
-                  <span className="ml-2 text-xs text-slate-400">({row.correct_answers} correct)</span>
-                </span>
-                <strong>{row.points} pts</strong>
-              </div>
-            ))}
-          </div>
+          <Card className="mt-6">
+            <CardHeader title="Live Leaderboard" />
+            <CardBody className="p-0">
+              <DataTable
+                className="!border-0 !rounded-none"
+                rows={leaderboard}
+                rowKey={(row) => row.rank}
+                columns={[
+                  {
+                    key: 'rank',
+                    header: 'Rank',
+                    render: (row) => <span className="font-semibold text-[#686868]">#{row.rank}</span>,
+                  },
+                  {
+                    key: 'name',
+                    header: 'Participant',
+                    render: (row) => <span className="font-medium text-[#242424]">{row.display_name}</span>,
+                  },
+                  {
+                    key: 'correct',
+                    header: 'Correct',
+                    render: (row) => <span className="text-[#686868]">{row.correct_answers}</span>,
+                  },
+                  {
+                    key: 'points',
+                    header: 'Points',
+                    headerClass: 'text-right',
+                    cellClass: 'text-right',
+                    render: (row) => <strong className="text-[#253B53]">{row.points} pts</strong>,
+                  },
+                ]}
+              />
+            </CardBody>
+          </Card>
         )}
       </div>
     </Shell>

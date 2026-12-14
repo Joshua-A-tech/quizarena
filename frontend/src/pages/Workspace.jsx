@@ -1,16 +1,43 @@
-import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { ArrowDown, ArrowUp, Pause, Play, PlusCircle, Radio, Sparkles, Square, Trash2, Users } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  LayoutDashboard,
+  Layers,
+  Pause,
+  Play,
+  PlusCircle,
+  Radio,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Square,
+  Trash2,
+  Users,
+} from 'lucide-react'
 import api from '../api'
 import {
   Alert,
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  ConfirmModal,
+  DataTable,
+  EmptyState,
+  Field,
+  LoadingState,
   PageTitle,
   Shell,
   buttonClass,
-  dangerButtonClass,
   errorText,
   inputClass,
   secondaryButtonClass,
+  selectClass,
+  textareaClass,
 } from '../components/ui'
 
 const emptyQuestion = () => ({
@@ -26,15 +53,37 @@ const emptyQuestion = () => ({
   ],
 })
 
+const VALID_TABS = new Set(['overview', 'competitions', 'questions', 'live', 'team'])
+
+const WORKSPACE_NAV = [
+  { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'competitions', label: 'Competitions', icon: Layers },
+  { id: 'questions', label: 'Questions', icon: BookOpen },
+  { id: 'live', label: 'Live & Participants', icon: Radio },
+  { id: 'team', label: 'Team & Audit', icon: Users },
+]
+
 export default function Workspace() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rawTab = searchParams.get('tab') || 'overview'
+  const tab = VALID_TABS.has(rawTab) ? rawTab : 'overview'
+
+  const setTab = (nextTab) => {
+    if (nextTab === 'overview') {
+      setSearchParams({})
+    } else {
+      setSearchParams({ tab: nextTab })
+    }
+  }
+
   const [orgs, setOrgs] = useState([])
   const [orgId, setOrgId] = useState(localStorage.getItem('qa_org_id') || '')
   const [workspace, setWorkspace] = useState(null)
+  const [loadingOrg, setLoadingOrg] = useState(false)
   const [competitions, setCompetitions] = useState([])
   const [questions, setQuestions] = useState([])
   const [members, setMembers] = useState([])
   const [auditLogs, setAuditLogs] = useState([])
-  const [tab, setTab] = useState('competitions')
 
   const [competitionForm, setCompetitionForm] = useState({
     title: '',
@@ -59,13 +108,21 @@ export default function Workspace() {
   const [leaderboard, setLeaderboard] = useState([])
 
   const [inviteForm, setInviteForm] = useState({ email: '', full_name: '', password: '', role: 'editor' })
+  const [confirmState, setConfirmState] = useState(null)
+  const [confirmBusy, setConfirmBusy] = useState(false)
+
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const navigate = useNavigate()
+  const compTitleRef = useRef(null)
+  const questionTextRef = useRef(null)
+
+  const canEdit = ['owner', 'admin', 'editor'].includes(workspace?.role)
 
   const loadOrganization = async (id = orgId) => {
     if (!id) return
     setError('')
+    setLoadingOrg(true)
     try {
       const me = await api.get(`/organizations/${id}/me`)
       setWorkspace(me.data)
@@ -86,6 +143,8 @@ export default function Workspace() {
         } catch {
           setAuditLogs([])
         }
+      } else {
+        setAuditLogs([])
       }
 
       if (selectedCompetition) {
@@ -96,6 +155,8 @@ export default function Workspace() {
     } catch (err) {
       setWorkspace(null)
       setError(errorText(err, 'Could not load organization'))
+    } finally {
+      setLoadingOrg(false)
     }
   }
 
@@ -179,7 +240,15 @@ export default function Workspace() {
         const r = await api.post(`/organizations/${orgId}/competitions`, payload)
         setMessage(`Competition created: ${r.data.competition_code}`)
       }
-      setCompetitionForm({ title: '', description: '', question_time_limit: 30, base: 10, speed_max: 5, streak_step: 2, streak_cap: 10 })
+      setCompetitionForm({
+        title: '',
+        description: '',
+        question_time_limit: 30,
+        base: 10,
+        speed_max: 5,
+        streak_step: 2,
+        streak_cap: 10,
+      })
       loadOrganization()
     } catch (err) {
       setError(errorText(err, 'Could not save competition'))
@@ -361,358 +430,1154 @@ export default function Workspace() {
     }
   }
 
+  const runConfirmedAction = async () => {
+    if (!confirmState?.action) return
+    setConfirmBusy(true)
+    try {
+      await confirmState.action()
+    } finally {
+      setConfirmBusy(false)
+      setConfirmState(null)
+    }
+  }
+
   if (!localStorage.getItem('qa_token')) {
     return (
       <Shell>
-        <Alert error="Organization authentication required" />
-        <Link className={buttonClass} to="/login">Sign in</Link>
+        <Card className="mx-auto max-w-md p-6">
+          <Alert error="Organization authentication required" className="mt-0" />
+          <div className="mt-4">
+            <Link className={buttonClass} to="/login">
+              Sign in
+            </Link>
+          </div>
+        </Card>
       </Shell>
     )
   }
 
+  const publishedCount = competitions.filter((c) => c.status === 'published').length
+  const activeMembersCount = members.filter((m) => m.is_active).length
+
   return (
-    <Shell>
+    <Shell wide>
       <PageTitle
-        title={workspace ? workspace.organization.name : 'Organization workspace'}
+        title={workspace ? workspace.organization.name : 'Organization Workspace'}
         subtitle={
-          workspace
-            ? `Role: ${workspace.role} · Status: ${workspace.organization.status}`
-            : 'Select your organization workspace'
+          workspace ? (
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span>Role:</span>
+              <Badge variant="navy">{workspace.role}</Badge>
+              <span>Status:</span>
+              <Badge variant={workspace.organization.status === 'active' ? 'success' : 'warning'}>
+                {workspace.organization.status}
+              </Badge>
+            </span>
+          ) : (
+            'Select and manage your organization workspace'
+          )
         }
         action={
-          orgs.length > 0 ? (
-            <select
-              value={orgId}
-              onChange={(e) => {
-                setOrgId(e.target.value)
-                loadOrganization(e.target.value)
-              }}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-slate-100"
-            >
-              {orgs.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name} ({o.role} · {o.status})
-                </option>
-              ))}
-            </select>
-          ) : (
-            <input
-              value={orgId}
-              onChange={(e) => setOrgId(e.target.value)}
-              onBlur={() => loadOrganization()}
-              placeholder="Organization UUID"
-              className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2"
-            />
-          )
+          <>
+            {orgs.length > 0 ? (
+              <select
+                aria-label="Select organization"
+                value={orgId}
+                onChange={(e) => {
+                  setOrgId(e.target.value)
+                  loadOrganization(e.target.value)
+                }}
+                className="h-9 rounded-lg border border-[#D9D5CB] bg-white px-3 text-sm text-[#242424] outline-none focus:border-[#253B53]"
+              >
+                {orgs.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name} ({o.role} · {o.status})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                aria-label="Organization UUID"
+                value={orgId}
+                onChange={(e) => setOrgId(e.target.value)}
+                onBlur={() => loadOrganization()}
+                placeholder="Organization UUID"
+                className="h-9 rounded-lg border border-[#D9D5CB] bg-white px-3 text-sm"
+              />
+            )}
+            <Link to="/ai-generator" className={secondaryButtonClass}>
+              <Sparkles size={15} className="text-[#477C76]" /> AI Generator
+            </Link>
+          </>
         }
       />
 
-      <div className="mb-6 flex flex-wrap gap-2">
-        {['competitions', 'questions', 'live', 'team'].map((value) => (
-          <button
-            key={value}
-            onClick={() => setTab(value)}
-            className={tab === value ? buttonClass : secondaryButtonClass}
-          >
-            {value[0].toUpperCase() + value.slice(1)}
-          </button>
-        ))}
+      <Alert error={error} message={message} className="mb-5 mt-0" />
+
+      <div className="grid gap-6 lg:grid-cols-[220px_1fr]">
+        {/* Workspace sidebar / mobile horizontal nav */}
+        <aside aria-label="Workspace sections">
+          <nav className="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:rounded-lg lg:border lg:border-[#E7E4DC] lg:bg-white lg:p-2">
+            {WORKSPACE_NAV.map((item) => {
+              const Icon = item.icon
+              const active = tab === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm font-medium transition-colors ${
+                    active
+                      ? 'bg-[#253B53] text-white'
+                      : 'border border-[#E7E4DC] bg-white text-[#686868] hover:bg-[#F3F1EB] hover:text-[#242424] lg:border-0'
+                  }`}
+                >
+                  <Icon size={16} />
+                  <span>{item.label}</span>
+                </button>
+              )
+            })}
+          </nav>
+        </aside>
+
+        <div className="min-w-0 space-y-6">
+          {loadingOrg && !workspace ? (
+            <LoadingState label="Loading workspace..." />
+          ) : (
+            <>
+              {/* OVERVIEW / DASHBOARD TAB */}
+              {tab === 'overview' && (
+                <>
+                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <Card className="p-4">
+                      <p className="text-xs font-medium text-[#686868]">Competitions</p>
+                      <p className="mt-1.5 text-2xl font-semibold text-[#242424]">{competitions.length}</p>
+                      <p className="mt-1 text-xs text-[#686868]">{publishedCount} published</p>
+                    </Card>
+                    <Card className="p-4">
+                      <p className="text-xs font-medium text-[#686868]">Question Bank</p>
+                      <p className="mt-1.5 text-2xl font-semibold text-[#242424]">{questions.length}</p>
+                      <p className="mt-1 text-xs text-[#686868]">Reusable questions</p>
+                    </Card>
+                    <Card className="p-4">
+                      <p className="text-xs font-medium text-[#686868]">Team Members</p>
+                      <p className="mt-1.5 text-2xl font-semibold text-[#242424]">{activeMembersCount}</p>
+                      <p className="mt-1 text-xs text-[#686868]">{members.length} total memberships</p>
+                    </Card>
+                    <Card className="p-4">
+                      <p className="text-xs font-medium text-[#686868]">Active Session</p>
+                      <p className="mt-1.5 text-lg font-semibold capitalize text-[#242424]">
+                        {sessionState?.status || session?.status || 'None'}
+                      </p>
+                      <p className="mt-1 text-xs text-[#686868]">
+                        {session ? `${participants.length} registered players` : 'Select a competition to host'}
+                      </p>
+                    </Card>
+                  </div>
+
+                  <Card>
+                    <CardHeader
+                      title="Quick Actions"
+                      description="Jump directly to authoring, AI question generation, or live session control."
+                    />
+                    <CardBody className="flex flex-wrap gap-2.5">
+                      <Button onClick={() => setTab('competitions')}>
+                        <PlusCircle size={15} /> Create Competition
+                      </Button>
+                      <Button variant="secondary" onClick={() => setTab('questions')}>
+                        <BookOpen size={15} /> Add Questions
+                      </Button>
+                      <Link to="/ai-generator" className={secondaryButtonClass}>
+                        <Sparkles size={15} className="text-[#477C76]" /> Generate with AI
+                      </Link>
+                      <Button variant="secondary" onClick={() => setTab('live')}>
+                        <Radio size={15} /> Live Session Control
+                      </Button>
+                    </CardBody>
+                  </Card>
+
+                  <Card>
+                    <CardHeader
+                      title="Competitions"
+                      description="Recent competitions in this organization."
+                      action={
+                        <Button variant="ghost" size="sm" onClick={() => setTab('competitions')}>
+                          Manage all
+                        </Button>
+                      }
+                    />
+                    <CardBody className="p-0">
+                      <DataTable
+                        className="!border-0 !rounded-none"
+                        rows={competitions.slice(0, 6)}
+                        rowKey={(c) => c.id}
+                        empty={
+                          <div className="p-5">
+                            <EmptyState
+                              icon={Layers}
+                              title="You haven't created a competition yet."
+                              description="Create your first competition to organize questions, configure scoring, and host a live session."
+                              action={
+                                <Button onClick={() => setTab('competitions')}>
+                                  <PlusCircle size={15} /> Create Competition
+                                </Button>
+                              }
+                            />
+                          </div>
+                        }
+                        columns={[
+                          {
+                            key: 'title',
+                            header: 'Title',
+                            render: (c) => (
+                              <div>
+                                <p className="font-medium text-[#242424]">{c.title}</p>
+                                {c.description && <p className="text-xs text-[#686868]">{c.description}</p>}
+                              </div>
+                            ),
+                          },
+                          {
+                            key: 'code',
+                            header: 'Code',
+                            render: (c) => (
+                              <code className="rounded bg-[#F3F1EB] px-2 py-0.5 text-xs font-semibold text-[#253B53]">
+                                {c.competition_code}
+                              </code>
+                            ),
+                          },
+                          {
+                            key: 'questions',
+                            header: 'Questions',
+                            render: (c) => <span className="text-[#686868]">{c.question_count ?? 0}</span>,
+                          },
+                          {
+                            key: 'status',
+                            header: 'Status',
+                            render: (c) => (
+                              <Badge variant={c.status === 'published' ? 'success' : 'warning'}>{c.status}</Badge>
+                            ),
+                          },
+                          {
+                            key: 'actions',
+                            header: 'Action',
+                            headerClass: 'text-right',
+                            cellClass: 'text-right',
+                            render: (c) => (
+                              <div className="inline-flex gap-2">
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => {
+                                    selectCompetition(c.id)
+                                    setTab('competitions')
+                                  }}
+                                >
+                                  Open
+                                </Button>
+                                {c.status === 'published' && (
+                                  <Button size="sm" onClick={() => createSession(c)}>
+                                    Host
+                                  </Button>
+                                )}
+                              </div>
+                            ),
+                          },
+                        ]}
+                      />
+                    </CardBody>
+                  </Card>
+                </>
+              )}
+
+              {/* COMPETITIONS TAB */}
+              {tab === 'competitions' && (
+                <div className="grid gap-6 xl:grid-cols-[340px_1fr]">
+                  <Card className="h-fit">
+                    <CardHeader
+                      title={editingComp ? 'Edit competition' : 'New competition'}
+                      description="Configure timing and scoring parameters."
+                    />
+                    <CardBody>
+                      <form onSubmit={createCompetition} className="space-y-3.5">
+                        <Field label="Competition title" htmlFor="comp-title">
+                          <input
+                            id="comp-title"
+                            ref={compTitleRef}
+                            required
+                            minLength={3}
+                            placeholder="Enter competition name"
+                            value={competitionForm.title}
+                            onChange={(e) => setCompetitionForm({ ...competitionForm, title: e.target.value })}
+                            className={inputClass}
+                          />
+                        </Field>
+                        <Field label="Description" htmlFor="comp-desc">
+                          <textarea
+                            id="comp-desc"
+                            rows={2}
+                            placeholder="Optional short summary"
+                            value={competitionForm.description}
+                            onChange={(e) => setCompetitionForm({ ...competitionForm, description: e.target.value })}
+                            className={textareaClass}
+                          />
+                        </Field>
+                        <Field label="Question time limit (seconds)" htmlFor="comp-limit">
+                          <input
+                            id="comp-limit"
+                            type="number"
+                            min="5"
+                            max="180"
+                            value={competitionForm.question_time_limit}
+                            onChange={(e) =>
+                              setCompetitionForm({ ...competitionForm, question_time_limit: Number(e.target.value) })
+                            }
+                            className={inputClass}
+                          />
+                        </Field>
+                        <div className="grid grid-cols-2 gap-3">
+                          <Field label="Base pts" htmlFor="comp-base">
+                            <input
+                              id="comp-base"
+                              type="number"
+                              min="0"
+                              value={competitionForm.base}
+                              onChange={(e) => setCompetitionForm({ ...competitionForm, base: Number(e.target.value) })}
+                              className={inputClass}
+                            />
+                          </Field>
+                          <Field label="Speed max" htmlFor="comp-speed">
+                            <input
+                              id="comp-speed"
+                              type="number"
+                              min="0"
+                              value={competitionForm.speed_max}
+                              onChange={(e) =>
+                                setCompetitionForm({ ...competitionForm, speed_max: Number(e.target.value) })
+                              }
+                              className={inputClass}
+                            />
+                          </Field>
+                          <Field label="Streak step" htmlFor="comp-step">
+                            <input
+                              id="comp-step"
+                              type="number"
+                              min="0"
+                              value={competitionForm.streak_step}
+                              onChange={(e) =>
+                                setCompetitionForm({ ...competitionForm, streak_step: Number(e.target.value) })
+                              }
+                              className={inputClass}
+                            />
+                          </Field>
+                          <Field label="Streak cap" htmlFor="comp-cap">
+                            <input
+                              id="comp-cap"
+                              type="number"
+                              min="0"
+                              value={competitionForm.streak_cap}
+                              onChange={(e) =>
+                                setCompetitionForm({ ...competitionForm, streak_cap: Number(e.target.value) })
+                              }
+                              className={inputClass}
+                            />
+                          </Field>
+                        </div>
+                        <div className="space-y-2 pt-1">
+                          <Button type="submit" disabled={!canEdit} className="w-full">
+                            {editingComp ? 'Update competition' : 'Create competition'}
+                          </Button>
+                          {editingComp && (
+                            <Button variant="secondary" onClick={() => setEditingComp(null)} className="w-full">
+                              Cancel edit
+                            </Button>
+                          )}
+                        </div>
+                      </form>
+                    </CardBody>
+                  </Card>
+
+                  <div className="min-w-0 space-y-5">
+                    <DataTable
+                      rows={competitions}
+                      rowKey={(c) => c.id}
+                      empty={
+                        <EmptyState
+                          icon={Layers}
+                          title="You haven't created a competition yet."
+                          description="Fill in the competition form to create a draft, attach questions, and publish when ready."
+                          action={
+                            <Button onClick={() => compTitleRef.current?.focus()}>
+                              <PlusCircle size={15} /> Create Competition
+                            </Button>
+                          }
+                        />
+                      }
+                      columns={[
+                        {
+                          key: 'title',
+                          header: 'Competition',
+                          render: (comp) => (
+                            <div>
+                              <p className="font-medium text-[#242424]">{comp.title}</p>
+                              <p className="text-xs text-[#686868]">
+                                {comp.description || 'No description'} · {comp.question_count ?? 0} questions
+                              </p>
+                            </div>
+                          ),
+                        },
+                        {
+                          key: 'code',
+                          header: 'Code',
+                          render: (comp) => (
+                            <code className="rounded bg-[#F3F1EB] px-2 py-0.5 text-xs font-semibold text-[#253B53]">
+                              {comp.competition_code}
+                            </code>
+                          ),
+                        },
+                        {
+                          key: 'status',
+                          header: 'Status',
+                          render: (comp) => (
+                            <Badge variant={comp.status === 'published' ? 'success' : 'warning'}>{comp.status}</Badge>
+                          ),
+                        },
+                        {
+                          key: 'actions',
+                          header: 'Actions',
+                          headerClass: 'text-right',
+                          cellClass: 'text-right',
+                          render: (comp) => (
+                            <div className="flex flex-wrap justify-end gap-1.5">
+                              {comp.status === 'draft' && canEdit && (
+                                <Button variant="secondary" size="sm" onClick={() => publish(comp)}>
+                                  Publish
+                                </Button>
+                              )}
+                              <Button variant="secondary" size="sm" onClick={() => selectCompetition(comp.id)}>
+                                Manage questions
+                              </Button>
+                              {canEdit && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => {
+                                    setEditingComp(comp)
+                                    setCompetitionForm({
+                                      title: comp.title,
+                                      description: comp.description || '',
+                                      question_time_limit: comp.question_time_limit,
+                                      ...(comp.scoring_config || {
+                                        base: 10,
+                                        speed_max: 5,
+                                        streak_step: 2,
+                                        streak_cap: 10,
+                                      }),
+                                    })
+                                  }}
+                                >
+                                  Edit
+                                </Button>
+                              )}
+                              {comp.status === 'published' && canEdit && (
+                                <Button size="sm" onClick={() => createSession(comp)}>
+                                  <Play size={13} /> Create session
+                                </Button>
+                              )}
+                              {canEdit && (
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  aria-label={`Delete ${comp.title}`}
+                                  onClick={() =>
+                                    setConfirmState({
+                                      title: `Delete "${comp.title}"?`,
+                                      description:
+                                        'Competitions with past sessions will be archived; draft competitions without sessions will be permanently deleted.',
+                                      confirmLabel: 'Delete competition',
+                                      action: () => deleteCompetition(comp),
+                                    })
+                                  }
+                                >
+                                  <Trash2 size={13} />
+                                </Button>
+                              )}
+                            </div>
+                          ),
+                        },
+                      ]}
+                    />
+
+                    {selectedCompetition && (
+                      <Card>
+                        <CardHeader
+                          title={`Questions in: ${selectedCompetition.title}`}
+                          description="Reorder or detach assigned questions. Switch to Questions to attach more."
+                          action={
+                            <Button variant="secondary" size="sm" onClick={() => setTab('questions')}>
+                              Attach from Question Bank
+                            </Button>
+                          }
+                        />
+                        <CardBody>
+                          {(selectedCompetition.questions || []).length === 0 ? (
+                            <EmptyState
+                              icon={BookOpen}
+                              title="No questions attached yet."
+                              description="Attach questions from your Question Bank or generate new ones with AI."
+                              action={
+                                <Button variant="secondary" onClick={() => setTab('questions')}>
+                                  Browse Question Bank
+                                </Button>
+                              }
+                            />
+                          ) : (
+                            <div className="divide-y divide-[#E7E4DC] rounded-lg border border-[#E7E4DC]">
+                              {(selectedCompetition.questions || []).map((q, idx) => (
+                                <div
+                                  key={q.competition_question_id}
+                                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                                >
+                                  <span className="font-medium text-[#242424]">
+                                    <span className="mr-2 text-[#929292]">{q.sequence}.</span>
+                                    {q.text}
+                                  </span>
+                                  {canEdit && (
+                                    <div className="flex items-center gap-1">
+                                      <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        aria-label="Move question up"
+                                        disabled={idx === 0}
+                                        onClick={() => moveQuestion(idx, -1)}
+                                      >
+                                        <ArrowUp size={13} />
+                                      </Button>
+                                      <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        aria-label="Move question down"
+                                        disabled={idx === selectedCompetition.questions.length - 1}
+                                        onClick={() => moveQuestion(idx, 1)}
+                                      >
+                                        <ArrowDown size={13} />
+                                      </Button>
+                                      <Button
+                                        variant="danger"
+                                        size="sm"
+                                        aria-label="Detach question"
+                                        onClick={() => detachQuestion(q.competition_question_id)}
+                                      >
+                                        <Trash2 size={13} />
+                                      </Button>
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </CardBody>
+                      </Card>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* QUESTIONS TAB */}
+              {tab === 'questions' && (
+                <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
+                  <Card className="h-fit">
+                    <CardHeader
+                      title={editingQuestionId ? 'Edit question' : 'New question'}
+                      description="All questions require 4 options with 1 correct answer."
+                    />
+                    <CardBody>
+                      <form onSubmit={saveQuestion} className="space-y-3.5">
+                        <Field label="Question text" htmlFor="q-text">
+                          <textarea
+                            id="q-text"
+                            ref={questionTextRef}
+                            required
+                            rows={3}
+                            minLength={5}
+                            placeholder="Enter question prompt"
+                            value={questionForm.text}
+                            onChange={(e) => setQuestionForm({ ...questionForm, text: e.target.value })}
+                            className={textareaClass}
+                          />
+                        </Field>
+                        <div className="grid grid-cols-2 gap-3">
+                          <Field label="Category" htmlFor="q-cat">
+                            <input
+                              id="q-cat"
+                              placeholder="e.g. Science"
+                              value={questionForm.category}
+                              onChange={(e) => setQuestionForm({ ...questionForm, category: e.target.value })}
+                              className={inputClass}
+                            />
+                          </Field>
+                          <Field label="Difficulty" htmlFor="q-diff">
+                            <select
+                              id="q-diff"
+                              value={questionForm.difficulty}
+                              onChange={(e) => setQuestionForm({ ...questionForm, difficulty: e.target.value })}
+                              className={selectClass}
+                            >
+                              <option value="easy">easy</option>
+                              <option value="medium">medium</option>
+                              <option value="hard">hard</option>
+                            </select>
+                          </Field>
+                        </div>
+
+                        <div className="space-y-2">
+                          <span className="block text-xs font-medium text-[#242424]">
+                            Answer options {editingQuestionId ? '(confirm correct option before saving)' : ''}
+                          </span>
+                          {questionForm.options.map((option, index) => (
+                            <div key={index} className="flex items-center gap-2">
+                              <input
+                                required
+                                aria-label={`Option ${index + 1}`}
+                                placeholder={`Option ${index + 1}`}
+                                value={option.text}
+                                onChange={(e) =>
+                                  setQuestionForm({
+                                    ...questionForm,
+                                    options: questionForm.options.map((o, i) =>
+                                      i === index ? { ...o, text: e.target.value } : o
+                                    ),
+                                  })
+                                }
+                                className={inputClass}
+                              />
+                              <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-medium text-[#686868]">
+                                <input
+                                  type="radio"
+                                  name="correct"
+                                  checked={option.is_correct}
+                                  onChange={() => updateCorrect(index)}
+                                  className="h-4 w-4 accent-[#253B53]"
+                                />
+                                Correct
+                              </label>
+                            </div>
+                          ))}
+                        </div>
+
+                        <Field label="Explanation (optional)" htmlFor="q-exp">
+                          <textarea
+                            id="q-exp"
+                            rows={2}
+                            placeholder="Shown after answer reveal"
+                            value={questionForm.explanation}
+                            onChange={(e) => setQuestionForm({ ...questionForm, explanation: e.target.value })}
+                            className={textareaClass}
+                          />
+                        </Field>
+
+                        <div className="space-y-2 pt-1">
+                          <Button type="submit" disabled={!canEdit} className="w-full">
+                            {editingQuestionId ? 'Update question' : 'Create question'}
+                          </Button>
+                          {editingQuestionId && (
+                            <Button
+                              variant="secondary"
+                              onClick={() => {
+                                setEditingQuestionId(null)
+                                setQuestionForm(emptyQuestion())
+                              }}
+                              className="w-full"
+                            >
+                              Cancel edit
+                            </Button>
+                          )}
+                        </div>
+                      </form>
+                    </CardBody>
+                  </Card>
+
+                  <div className="min-w-0 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-[220px] flex-1 gap-2">
+                        <input
+                          aria-label="Search questions"
+                          placeholder="Search question bank..."
+                          value={questionSearch}
+                          onChange={(e) => setQuestionSearch(e.target.value)}
+                          className={inputClass}
+                        />
+                        <Button variant="secondary" onClick={() => loadOrganization()} className="shrink-0 h-10">
+                          <Search size={15} /> Filter
+                        </Button>
+                      </div>
+                      <Link to="/ai-generator" className={`${buttonClass} !h-10`}>
+                        <Sparkles size={15} /> Generate with AI
+                      </Link>
+                    </div>
+
+                    {questions.length === 0 ? (
+                      <EmptyState
+                        icon={BookOpen}
+                        title="Your question bank is empty."
+                        description="Create questions manually on the left or generate reviewed drafts from notes and PDFs."
+                        action={
+                          <div className="flex flex-wrap justify-center gap-2">
+                            <Button onClick={() => questionTextRef.current?.focus()}>
+                              <PlusCircle size={15} /> Add Questions
+                            </Button>
+                            <Link to="/ai-generator" className={secondaryButtonClass}>
+                              <Sparkles size={15} className="text-[#477C76]" /> Generate with AI
+                            </Link>
+                          </div>
+                        }
+                      />
+                    ) : (
+                      <DataTable
+                        rows={questions}
+                        rowKey={(q) => q.id}
+                        columns={[
+                          {
+                            key: 'text',
+                            header: 'Question',
+                            render: (q) => (
+                              <div className="max-w-md">
+                                <p className="font-medium text-[#242424]">{q.text}</p>
+                                <p className="mt-0.5 text-xs text-[#686868]">
+                                  {(q.options || []).map((o) => o.text).join(' · ')}
+                                </p>
+                              </div>
+                            ),
+                          },
+                          {
+                            key: 'meta',
+                            header: 'Category & Difficulty',
+                            render: (q) => (
+                              <div className="flex flex-wrap gap-1.5">
+                                <Badge variant="neutral">{q.category}</Badge>
+                                <Badge
+                                  variant={
+                                    q.difficulty === 'hard'
+                                      ? 'danger'
+                                      : q.difficulty === 'easy'
+                                      ? 'success'
+                                      : 'warning'
+                                  }
+                                >
+                                  {q.difficulty}
+                                </Badge>
+                              </div>
+                            ),
+                          },
+                          {
+                            key: 'actions',
+                            header: 'Actions',
+                            headerClass: 'text-right',
+                            cellClass: 'text-right',
+                            render: (q) => (
+                              <div className="flex flex-wrap justify-end gap-1.5">
+                                {selectedCompetition && canEdit && (
+                                  <Button variant="teal" size="sm" onClick={() => attachQuestion(q.id)}>
+                                    Attach
+                                  </Button>
+                                )}
+                                {canEdit && (
+                                  <>
+                                    <Button
+                                      variant="secondary"
+                                      size="sm"
+                                      onClick={() => {
+                                        setEditingQuestionId(q.id)
+                                        setQuestionForm({
+                                          text: q.text,
+                                          category: q.category,
+                                          difficulty: q.difficulty,
+                                          explanation: q.explanation || '',
+                                          options: (q.options || []).map((o, i) => ({
+                                            text: o.text,
+                                            is_correct: i === 0,
+                                          })),
+                                        })
+                                      }}
+                                    >
+                                      Edit
+                                    </Button>
+                                    <Button
+                                      variant="danger"
+                                      size="sm"
+                                      aria-label={`Delete question ${q.text}`}
+                                      onClick={() =>
+                                        setConfirmState({
+                                          title: 'Delete this question?',
+                                          description:
+                                            'Questions used in competitions or past sessions will be archived to preserve historical records.',
+                                          confirmLabel: 'Delete question',
+                                          action: () => deleteQuestion(q),
+                                        })
+                                      }
+                                    >
+                                      <Trash2 size={13} />
+                                    </Button>
+                                  </>
+                                )}
+                              </div>
+                            ),
+                          },
+                        ]}
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* LIVE & PARTICIPANTS TAB */}
+              {tab === 'live' && (
+                <div className="grid gap-6 lg:grid-cols-2">
+                  <Card>
+                    <CardHeader
+                      title="Live session control"
+                      description="Release questions, pause/resume, or end the active session."
+                      action={
+                        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#686868]">
+                          <input
+                            type="checkbox"
+                            checked={autoAdvance}
+                            onChange={(e) => setAutoAdvance(e.target.checked)}
+                            className="h-4 w-4 accent-[#253B53]"
+                          />
+                          Auto-advance new sessions
+                        </label>
+                      }
+                    />
+                    <CardBody>
+                      {session ? (
+                        <div className="space-y-4">
+                          <div className="rounded-lg border border-[#E7E4DC] bg-[#FAF9F6] p-3.5">
+                            <p className="text-xs text-[#686868]">Session ID</p>
+                            <code className="mt-0.5 block break-all text-xs font-medium text-[#253B53]">
+                              {session.id}
+                            </code>
+                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                              <Badge
+                                variant={
+                                  (sessionState?.status || session.status) === 'live'
+                                    ? 'success'
+                                    : (sessionState?.status || session.status) === 'paused'
+                                    ? 'warning'
+                                    : 'navy'
+                                }
+                              >
+                                {(sessionState?.status || session.status).toUpperCase()}
+                              </Badge>
+                              {sessionState && (
+                                <span className="text-xs text-[#686868]">
+                                  Question {(sessionState.current_question_index ?? 0) + 1}/
+                                  {sessionState.total_questions} · Answered {sessionState.answered_count}/
+                                  {sessionState.participant_count}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            <Button disabled={!canEdit} onClick={() => sessionAction('start')}>
+                              <Radio size={14} /> Start
+                            </Button>
+                            <Button variant="secondary" disabled={!canEdit} onClick={() => sessionAction('pause')}>
+                              <Pause size={14} /> Pause
+                            </Button>
+                            <Button variant="secondary" disabled={!canEdit} onClick={() => sessionAction('resume')}>
+                              <Play size={14} /> Resume
+                            </Button>
+                            <Button variant="teal" disabled={!canEdit} onClick={() => sessionAction('advance')}>
+                              Advance / reveal
+                            </Button>
+                            <Button
+                              variant="danger"
+                              disabled={!canEdit}
+                              onClick={() =>
+                                setConfirmState({
+                                  title: 'End live session?',
+                                  description:
+                                    'Ending the session closes active play and finalizes the results leaderboard.',
+                                  confirmLabel: 'End session',
+                                  action: () => sessionAction('end'),
+                                })
+                              }
+                            >
+                              <Square size={13} /> End
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              onClick={() => navigate(`/arena/${session.id}?spectator=1`)}
+                            >
+                              Open arena
+                            </Button>
+                          </div>
+
+                          <div className="border-t border-[#E7E4DC] pt-4">
+                            <h3 className="text-xs font-semibold text-[#242424]">
+                              Registered participants ({participants.length})
+                            </h3>
+                            {participants.length === 0 ? (
+                              <p className="mt-1.5 text-xs text-[#686868]">
+                                No players have joined yet. Share the competition code via Join Arena.
+                              </p>
+                            ) : (
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                {participants.map((p) => (
+                                  <Badge key={p.id} variant="neutral">
+                                    {p.display_name}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <EmptyState
+                          icon={Radio}
+                          title="No active session selected"
+                          description="Publish a competition and click Create session to manage live delivery and participants."
+                          action={
+                            <Button variant="secondary" onClick={() => setTab('competitions')}>
+                              Go to Competitions
+                            </Button>
+                          }
+                        />
+                      )}
+                    </CardBody>
+                  </Card>
+
+                  <Card>
+                    <CardHeader
+                      title="Leaderboard"
+                      description="Current session rankings."
+                      action={
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={!session}
+                          onClick={() => refreshSessionPanel()}
+                        >
+                          <RefreshCw size={13} /> Refresh
+                        </Button>
+                      }
+                    />
+                    <CardBody className="p-0">
+                      <DataTable
+                        className="!border-0 !rounded-none"
+                        rows={leaderboard}
+                        rowKey={(row) => row.rank}
+                        empty={
+                          <div className="p-5">
+                            <EmptyState
+                              icon={Users}
+                              title="No leaderboard entries yet"
+                              description="Rankings will appear once participants register and answer questions."
+                            />
+                          </div>
+                        }
+                        columns={[
+                          {
+                            key: 'rank',
+                            header: 'Rank',
+                            render: (row) => <span className="font-semibold text-[#686868]">#{row.rank}</span>,
+                          },
+                          {
+                            key: 'name',
+                            header: 'Participant',
+                            render: (row) => <span className="font-medium text-[#242424]">{row.display_name}</span>,
+                          },
+                          {
+                            key: 'points',
+                            header: 'Points',
+                            headerClass: 'text-right',
+                            cellClass: 'text-right',
+                            render: (row) => <strong className="text-[#253B53]">{row.points} pts</strong>,
+                          },
+                        ]}
+                      />
+                    </CardBody>
+                  </Card>
+                </div>
+              )}
+
+              {/* TEAM & AUDIT TAB */}
+              {tab === 'team' && (
+                <div className="grid gap-6 xl:grid-cols-[340px_1fr]">
+                  <Card className="h-fit">
+                    <CardHeader title="Add team member" description="Grant workspace access by role." />
+                    <CardBody>
+                      <form onSubmit={inviteMember} className="space-y-3.5">
+                        <Field label="Member email" htmlFor="invite-email">
+                          <input
+                            id="invite-email"
+                            type="email"
+                            required
+                            placeholder="colleague@organization.edu"
+                            value={inviteForm.email}
+                            onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
+                            className={inputClass}
+                          />
+                        </Field>
+                        <Field label="Full name (if new user)" htmlFor="invite-name">
+                          <input
+                            id="invite-name"
+                            placeholder="Optional for existing users"
+                            value={inviteForm.full_name}
+                            onChange={(e) => setInviteForm({ ...inviteForm, full_name: e.target.value })}
+                            className={inputClass}
+                          />
+                        </Field>
+                        <Field label="Initial password (if new user)" htmlFor="invite-pass">
+                          <input
+                            id="invite-pass"
+                            type="password"
+                            placeholder="Minimum 10 characters"
+                            value={inviteForm.password}
+                            onChange={(e) => setInviteForm({ ...inviteForm, password: e.target.value })}
+                            className={inputClass}
+                          />
+                        </Field>
+                        <Field label="Role" htmlFor="invite-role">
+                          <select
+                            id="invite-role"
+                            value={inviteForm.role}
+                            onChange={(e) => setInviteForm({ ...inviteForm, role: e.target.value })}
+                            className={selectClass}
+                          >
+                            <option value="editor">editor</option>
+                            <option value="admin">admin</option>
+                            <option value="viewer">viewer</option>
+                            <option value="owner">owner</option>
+                          </select>
+                        </Field>
+                        <Button type="submit" className="w-full">
+                          Add / invite member
+                        </Button>
+                      </form>
+                    </CardBody>
+                  </Card>
+
+                  <div className="min-w-0 space-y-6">
+                    <Card>
+                      <CardHeader title="Organization members" description={`${members.length} member(s)`} />
+                      <CardBody className="p-0">
+                        <DataTable
+                          className="!border-0 !rounded-none"
+                          rows={members}
+                          rowKey={(m) => m.membership_id}
+                          columns={[
+                            {
+                              key: 'member',
+                              header: 'Member',
+                              render: (m) => (
+                                <div>
+                                  <p className="font-medium text-[#242424]">
+                                    {m.full_name}{' '}
+                                    {!m.is_active && <Badge variant="danger">inactive</Badge>}
+                                  </p>
+                                  <p className="text-xs text-[#686868]">{m.email}</p>
+                                </div>
+                              ),
+                            },
+                            {
+                              key: 'role',
+                              header: 'Role',
+                              render: (m) => (
+                                <select
+                                  aria-label={`Role for ${m.email}`}
+                                  value={m.role}
+                                  onChange={(e) => updateMemberRole(m.membership_id, e.target.value)}
+                                  className="h-8 rounded-md border border-[#D9D5CB] bg-white px-2 text-xs text-[#242424]"
+                                >
+                                  <option value="owner">owner</option>
+                                  <option value="admin">admin</option>
+                                  <option value="editor">editor</option>
+                                  <option value="viewer">viewer</option>
+                                </select>
+                              ),
+                            },
+                            {
+                              key: 'actions',
+                              header: 'Action',
+                              headerClass: 'text-right',
+                              cellClass: 'text-right',
+                              render: (m) => (
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  aria-label={`Remove ${m.email}`}
+                                  onClick={() =>
+                                    setConfirmState({
+                                      title: `Remove ${m.full_name || m.email}?`,
+                                      description: 'This revokes their access to the organization workspace.',
+                                      confirmLabel: 'Remove member',
+                                      action: () => removeMember(m.membership_id),
+                                    })
+                                  }
+                                >
+                                  <Trash2 size={13} />
+                                </Button>
+                              ),
+                            },
+                          ]}
+                        />
+                      </CardBody>
+                    </Card>
+
+                    {auditLogs.length > 0 && (
+                      <Card>
+                        <CardHeader title="Recent audit logs" description="Latest administrative and authoring events." />
+                        <CardBody className="p-0">
+                          <DataTable
+                            className="!border-0 !rounded-none"
+                            rows={auditLogs.slice(0, 15)}
+                            rowKey={(log) => log.id}
+                            columns={[
+                              {
+                                key: 'action',
+                                header: 'Event',
+                                render: (log) => <Badge variant="navy">{log.action}</Badge>,
+                              },
+                              {
+                                key: 'resource',
+                                header: 'Resource',
+                                render: (log) => <span className="text-xs text-[#686868]">{log.resource_type}</span>,
+                              },
+                              {
+                                key: 'time',
+                                header: 'Timestamp',
+                                headerClass: 'text-right',
+                                cellClass: 'text-right',
+                                render: (log) => (
+                                  <span className="text-xs text-[#686868]">
+                                    {new Date(log.created_at).toLocaleString()}
+                                  </span>
+                                ),
+                              },
+                            ]}
+                          />
+                        </CardBody>
+                      </Card>
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
-      <Alert error={error} message={message} />
-
-      {tab === 'competitions' && (
-        <div className="mt-4 grid gap-6 md:grid-cols-[340px_1fr]">
-          <form onSubmit={createCompetition} className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <h2 className="mb-4 flex items-center gap-2 font-bold">
-              <PlusCircle size={18} className="text-amber-400" /> {editingComp ? 'Edit competition' : 'New competition'}
-            </h2>
-            <div className="space-y-3">
-              <input required minLength={3} placeholder="Competition title" value={competitionForm.title} onChange={(e) => setCompetitionForm({ ...competitionForm, title: e.target.value })} className={inputClass} />
-              <textarea placeholder="Description" value={competitionForm.description} onChange={(e) => setCompetitionForm({ ...competitionForm, description: e.target.value })} className={inputClass} />
-              <label className="block text-xs text-slate-400">
-                Question time limit (seconds)
-                <input type="number" min="5" max="180" value={competitionForm.question_time_limit} onChange={(e) => setCompetitionForm({ ...competitionForm, question_time_limit: Number(e.target.value) })} className={`mt-1 ${inputClass}`} />
-              </label>
-              <div className="grid grid-cols-2 gap-2 text-xs text-slate-400">
-                <label>Base pts<input type="number" min="0" value={competitionForm.base} onChange={(e) => setCompetitionForm({ ...competitionForm, base: Number(e.target.value) })} className={`mt-1 ${inputClass}`} /></label>
-                <label>Speed max<input type="number" min="0" value={competitionForm.speed_max} onChange={(e) => setCompetitionForm({ ...competitionForm, speed_max: Number(e.target.value) })} className={`mt-1 ${inputClass}`} /></label>
-                <label>Streak step<input type="number" min="0" value={competitionForm.streak_step} onChange={(e) => setCompetitionForm({ ...competitionForm, streak_step: Number(e.target.value) })} className={`mt-1 ${inputClass}`} /></label>
-                <label>Streak cap<input type="number" min="0" value={competitionForm.streak_cap} onChange={(e) => setCompetitionForm({ ...competitionForm, streak_cap: Number(e.target.value) })} className={`mt-1 ${inputClass}`} /></label>
-              </div>
-              <button className={`w-full ${buttonClass}`}>{editingComp ? 'Update competition' : 'Create competition'}</button>
-              {editingComp && (
-                <button type="button" onClick={() => setEditingComp(null)} className={`w-full ${secondaryButtonClass}`}>
-                  Cancel edit
-                </button>
-              )}
-            </div>
-          </form>
-
-          <div className="space-y-4">
-            {competitions.map((comp) => (
-              <div key={comp.id} className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h2 className="font-bold">{comp.title}</h2>
-                    <p className="text-sm text-slate-400">
-                      {comp.description || 'No description'} · Code: <strong className="text-slate-200">{comp.competition_code}</strong> · {comp.question_count ?? 0} questions
-                    </p>
-                  </div>
-                  <span className="rounded-full border border-slate-700 px-3 py-1 text-xs uppercase text-amber-300">
-                    {comp.status}
-                  </span>
-                </div>
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  {comp.status === 'draft' && (
-                    <button className={secondaryButtonClass} onClick={() => publish(comp)}>Publish</button>
-                  )}
-                  <button className={secondaryButtonClass} onClick={() => selectCompetition(comp.id)}>
-                    Manage questions
-                  </button>
-                  <button
-                    className={secondaryButtonClass}
-                    onClick={() => {
-                      setEditingComp(comp)
-                      setCompetitionForm({
-                        title: comp.title,
-                        description: comp.description || '',
-                        question_time_limit: comp.question_time_limit,
-                        ...(comp.scoring_config || { base: 10, speed_max: 5, streak_step: 2, streak_cap: 10 }),
-                      })
-                    }}
-                  >
-                    Edit
-                  </button>
-                  {comp.status === 'published' && (
-                    <button className={buttonClass} onClick={() => createSession(comp)}>
-                      <Play className="mr-1 inline" size={15} /> Create session
-                    </button>
-                  )}
-                  <button className={dangerButtonClass} onClick={() => deleteCompetition(comp)}>
-                    <Trash2 size={14} className="inline" />
-                  </button>
-                </div>
-              </div>
-            ))}
-
-            {selectedCompetition && (
-              <div className="rounded-2xl border border-amber-500/30 bg-slate-900 p-5">
-                <h3 className="font-bold text-amber-300">Questions in: {selectedCompetition.title}</h3>
-                <p className="mt-1 text-xs text-slate-400">Switch to the Questions tab to attach more questions.</p>
-                <div className="mt-4 space-y-2">
-                  {(selectedCompetition.questions || []).map((q, idx) => (
-                    <div key={q.competition_question_id} className="flex items-center justify-between gap-3 rounded-xl bg-slate-950 px-4 py-3 text-sm">
-                      <span>{q.sequence}. {q.text}</span>
-                      <div className="flex gap-1">
-                        <button className={secondaryButtonClass} onClick={() => moveQuestion(idx, -1)}><ArrowUp size={14} /></button>
-                        <button className={secondaryButtonClass} onClick={() => moveQuestion(idx, 1)}><ArrowDown size={14} /></button>
-                        <button className={dangerButtonClass} onClick={() => detachQuestion(q.competition_question_id)}><Trash2 size={14} /></button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {tab === 'questions' && (
-        <div className="mt-4 grid gap-6 md:grid-cols-[420px_1fr]">
-          <form onSubmit={saveQuestion} className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <h2 className="mb-4 font-bold">{editingQuestionId ? 'Edit question' : 'New question'}</h2>
-            <div className="space-y-3">
-              <textarea required minLength={5} placeholder="Question text" value={questionForm.text} onChange={(e) => setQuestionForm({ ...questionForm, text: e.target.value })} className={inputClass} />
-              <div className="grid grid-cols-2 gap-3">
-                <input placeholder="Category" value={questionForm.category} onChange={(e) => setQuestionForm({ ...questionForm, category: e.target.value })} className={inputClass} />
-                <select value={questionForm.difficulty} onChange={(e) => setQuestionForm({ ...questionForm, difficulty: e.target.value })} className={inputClass}>
-                  <option>easy</option>
-                  <option>medium</option>
-                  <option>hard</option>
-                </select>
-              </div>
-              {questionForm.options.map((option, index) => (
-                <div key={index} className="flex gap-2">
-                  <input required placeholder={`Option ${index + 1}`} value={option.text} onChange={(e) => setQuestionForm({ ...questionForm, options: questionForm.options.map((o, i) => (i === index ? { ...o, text: e.target.value } : o)) })} className={inputClass} />
-                  <label className="flex shrink-0 items-center gap-1 text-xs text-slate-300">
-                    <input type="radio" name="correct" checked={option.is_correct} onChange={() => updateCorrect(index)} />
-                    Correct
-                  </label>
-                </div>
-              ))}
-              <textarea placeholder="Explanation" value={questionForm.explanation} onChange={(e) => setQuestionForm({ ...questionForm, explanation: e.target.value })} className={inputClass} />
-              <button className={`w-full ${buttonClass}`}>{editingQuestionId ? 'Update question' : 'Create question'}</button>
-              {editingQuestionId && (
-                <button type="button" onClick={() => { setEditingQuestionId(null); setQuestionForm(emptyQuestion()) }} className={`w-full ${secondaryButtonClass}`}>
-                  Cancel edit
-                </button>
-              )}
-            </div>
-          </form>
-
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-1 gap-2">
-                <input placeholder="Search questions..." value={questionSearch} onChange={(e) => setQuestionSearch(e.target.value)} className={inputClass} />
-                <button className={secondaryButtonClass} onClick={() => loadOrganization()}>Filter</button>
-              </div>
-              <Link to="/ai-generator" className={buttonClass}>
-                <Sparkles size={15} className="mr-1.5 inline" /> Generate with AI
-              </Link>
-            </div>
-            {questions.map((q) => (
-              <div key={q.id} className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h2 className="font-bold">{q.text}</h2>
-                    <p className="mt-1 text-sm text-slate-400">{q.category} · {q.difficulty}</p>
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      className={secondaryButtonClass}
-                      onClick={() => {
-                        setEditingQuestionId(q.id)
-                        setQuestionForm({
-                          text: q.text,
-                          category: q.category,
-                          difficulty: q.difficulty,
-                          explanation: q.explanation || '',
-                          options: (q.options || []).map((o, i) => ({ text: o.text, is_correct: i === 0 })),
-                        })
-                      }}
-                    >
-                      Edit
-                    </button>
-                    <button className={dangerButtonClass} onClick={() => deleteQuestion(q)}><Trash2 size={14} /></button>
-                  </div>
-                </div>
-                {selectedCompetition && (
-                  <button className={`${secondaryButtonClass} mt-3`} onClick={() => attachQuestion(q.id)}>
-                    Attach to {selectedCompetition.title}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {tab === 'live' && (
-        <div className="mt-4 grid gap-6 md:grid-cols-2">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold">Live session</h2>
-              <label className="flex items-center gap-2 text-xs text-slate-300">
-                <input type="checkbox" checked={autoAdvance} onChange={(e) => setAutoAdvance(e.target.checked)} />
-                Auto-advance new sessions
-              </label>
-            </div>
-            {session ? (
-              <div className="mt-4 space-y-3">
-                <code className="block break-all text-sm text-amber-300">{session.id}</code>
-                <p>
-                  Status: <strong className="uppercase">{sessionState?.status || session.status}</strong>
-                  {sessionState && (
-                    <span className="ml-3 text-sm text-slate-400">
-                      Q {(sessionState.current_question_index ?? 0) + 1}/{sessionState.total_questions} · Answered {sessionState.answered_count}/{sessionState.participant_count}
-                    </span>
-                  )}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <button className={buttonClass} onClick={() => sessionAction('start')}><Radio className="mr-1 inline" size={15} />Start</button>
-                  <button className={secondaryButtonClass} onClick={() => sessionAction('pause')}><Pause className="mr-1 inline" size={15} />Pause</button>
-                  <button className={secondaryButtonClass} onClick={() => sessionAction('resume')}><Play className="mr-1 inline" size={15} />Resume</button>
-                  <button className={secondaryButtonClass} onClick={() => sessionAction('advance')}>Advance / reveal</button>
-                  <button className={dangerButtonClass} onClick={() => sessionAction('end')}><Square className="mr-1 inline" size={14} />End</button>
-                  <button className={secondaryButtonClass} onClick={() => navigate(`/arena/${session.id}?spectator=1`)}>Open arena</button>
-                </div>
-                <div className="pt-4">
-                  <h3 className="text-sm font-bold text-slate-300">Registered participants ({participants.length})</h3>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {participants.map((p) => (
-                      <span key={p.id} className="rounded-full border border-slate-700 bg-slate-950 px-3 py-1 text-xs">{p.display_name}</span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <p className="mt-4 text-slate-400">Create or select a published competition session to manage live delivery.</p>
-            )}
-          </div>
-
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-bold">Leaderboard</h2>
-              <button className={secondaryButtonClass} onClick={() => refreshSessionPanel()}>Refresh</button>
-            </div>
-            <div className="mt-4 space-y-2">
-              {leaderboard.map((row) => (
-                <div key={row.rank} className="flex justify-between rounded-xl bg-slate-950 px-4 py-3">
-                  <span>{row.rank}. {row.display_name}</span>
-                  <strong>{row.points} pts</strong>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {tab === 'team' && (
-        <div className="mt-4 grid gap-6 md:grid-cols-[360px_1fr]">
-          <form onSubmit={inviteMember} className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <h2 className="mb-4 flex items-center gap-2 font-bold"><Users size={18} className="text-amber-400" /> Add team member</h2>
-            <div className="space-y-3">
-              <input type="email" required placeholder="Member email" value={inviteForm.email} onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })} className={inputClass} />
-              <input placeholder="Full name (if new user)" value={inviteForm.full_name} onChange={(e) => setInviteForm({ ...inviteForm, full_name: e.target.value })} className={inputClass} />
-              <input type="password" placeholder="Initial password (if new user, min 10 chars)" value={inviteForm.password} onChange={(e) => setInviteForm({ ...inviteForm, password: e.target.value })} className={inputClass} />
-              <select value={inviteForm.role} onChange={(e) => setInviteForm({ ...inviteForm, role: e.target.value })} className={inputClass}>
-                <option value="editor">editor</option>
-                <option value="admin">admin</option>
-                <option value="viewer">viewer</option>
-                <option value="owner">owner</option>
-              </select>
-              <button className={`w-full ${buttonClass}`}>Add / invite member</button>
-            </div>
-          </form>
-
-          <div className="space-y-4">
-            <div className="space-y-2">
-              {members.map((m) => (
-                <div key={m.membership_id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
-                  <div>
-                    <p className="font-bold">{m.full_name} {!m.is_active && <span className="text-xs text-red-400">(inactive)</span>}</p>
-                    <p className="text-sm text-slate-400">{m.email}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <select value={m.role} onChange={(e) => updateMemberRole(m.membership_id, e.target.value)} className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
-                      <option value="owner">owner</option>
-                      <option value="admin">admin</option>
-                      <option value="editor">editor</option>
-                      <option value="viewer">viewer</option>
-                    </select>
-                    <button className={dangerButtonClass} onClick={() => removeMember(m.membership_id)}><Trash2 size={14} /></button>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {auditLogs.length > 0 && (
-              <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-                <h3 className="mb-3 font-bold">Recent audit logs</h3>
-                <div className="space-y-2 text-xs">
-                  {auditLogs.slice(0, 15).map((log) => (
-                    <div key={log.id} className="flex justify-between rounded-lg bg-slate-950 px-3 py-2">
-                      <span className="text-amber-300">{log.action} ({log.resource_type})</span>
-                      <span className="text-slate-400">{new Date(log.created_at).toLocaleString()}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title || ''}
+        description={confirmState?.description}
+        confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+        busy={confirmBusy}
+        onConfirm={runConfirmedAction}
+        onCancel={() => setConfirmState(null)}
+      />
     </Shell>
   )
 }

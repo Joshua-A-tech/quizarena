@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -15,19 +15,27 @@ import {
 import api from '../api'
 import {
   Alert,
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  EmptyState,
+  Field,
   PageTitle,
   Shell,
   buttonClass,
-  dangerButtonClass,
   errorText,
   inputClass,
   secondaryButtonClass,
+  selectClass,
+  textareaClass,
 } from '../components/ui'
 
-const STATUS_BADGE = {
-  pending: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
-  approved: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
-  rejected: 'border-red-500/40 bg-red-500/10 text-red-300',
+const STATUS_BADGE_VARIANT = {
+  pending: 'warning',
+  approved: 'success',
+  rejected: 'danger',
 }
 
 export default function AIGenerator() {
@@ -69,6 +77,7 @@ export default function AIGenerator() {
   const [busyAction, setBusyAction] = useState('')
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const sourceInputRef = useRef(null)
 
   const canEdit = ['owner', 'admin', 'editor'].includes(workspace?.role)
   const orgActive = workspace?.organization?.status === 'active'
@@ -295,7 +304,7 @@ export default function AIGenerator() {
             }
           : prev
       )
-      setMessage('Draft rejected (you can edit it later to restore to pending)')
+      setMessage('Draft rejected (edit it later to restore to pending)')
     } catch (err) {
       setError(errorText(err, 'Could not reject draft'))
     } finally {
@@ -333,12 +342,14 @@ export default function AIGenerator() {
   if (!token) {
     return (
       <Shell>
-        <Alert error="Organization authentication required" />
-        <div className="mt-4">
-          <Link className={buttonClass} to="/login">
-            Sign in
-          </Link>
-        </div>
+        <Card className="mx-auto max-w-md p-6">
+          <Alert error="Organization authentication required" className="mt-0" />
+          <div className="mt-4">
+            <Link className={buttonClass} to="/login">
+              Sign in
+            </Link>
+          </div>
+        </Card>
       </Shell>
     )
   }
@@ -346,15 +357,17 @@ export default function AIGenerator() {
   if (role === 'platform') {
     return (
       <Shell>
-        <Alert error="AI Question Generator requires an organization workspace account." />
-        <div className="mt-4 flex gap-3">
-          <Link className={buttonClass} to="/platform">
-            Back to Platform Admin
-          </Link>
-          <Link className={secondaryButtonClass} to="/login">
-            Organization login
-          </Link>
-        </div>
+        <Card className="mx-auto max-w-md p-6">
+          <Alert error="AI Question Generator requires an organization workspace account." className="mt-0" />
+          <div className="mt-4 flex gap-2">
+            <Link className={buttonClass} to="/platform">
+              Back to Platform Admin
+            </Link>
+            <Link className={secondaryButtonClass} to="/login">
+              Organization login
+            </Link>
+          </div>
+        </Card>
       </Shell>
     )
   }
@@ -368,24 +381,25 @@ export default function AIGenerator() {
   const pendingCount = drafts.filter((d) => d.review_status === 'pending').length
 
   return (
-    <Shell>
+    <Shell wide>
       <PageTitle
         title="AI Question Generator"
         subtitle={
           workspace
-            ? `${workspace.organization.name} · Role: ${workspace.role} · Review drafts before saving to Question Bank`
-            : 'Generate multiple-choice question drafts from study material or documents'
+            ? `${workspace.organization.name} · Role: ${workspace.role} · Drafts are staged for review before entering your Question Bank`
+            : 'Generate structured multiple-choice question drafts from study material or documents'
         }
         action={
-          <div className="flex flex-wrap items-center gap-2">
+          <>
             {orgs.length > 0 && (
               <select
+                aria-label="Select organization"
                 value={orgId}
                 onChange={(e) => {
                   setOrgId(e.target.value)
                   loadOrganizationData(e.target.value)
                 }}
-                className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-sm text-slate-100"
+                className="h-9 rounded-lg border border-[#D9D5CB] bg-white px-3 text-sm text-[#242424] outline-none focus:border-[#253B53]"
               >
                 {orgs.map((o) => (
                   <option key={o.id} value={o.id}>
@@ -394,597 +408,638 @@ export default function AIGenerator() {
                 ))}
               </select>
             )}
-            <Link to="/workspace" className={secondaryButtonClass}>
-              Back to Workspace
+            <Link to="/workspace?tab=questions" className={secondaryButtonClass}>
+              Back to Question Bank
             </Link>
-          </div>
+          </>
         }
       />
 
       {providerInfo && (
-        <div
-          className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-5 py-4 text-sm ${
-            selectedProviderMeta?.is_mock || providerInfo.is_mock_active
-              ? 'border-amber-500/40 bg-amber-950/30 text-amber-200'
-              : 'border-emerald-500/30 bg-emerald-950/20 text-emerald-200'
-          }`}
-        >
-          <div className="flex items-start gap-3">
-            <Cpu size={18} className="mt-0.5 shrink-0" />
-            <div>
-              <p className="font-semibold">
-                Active AI Provider: <span className="uppercase">{selectedProviderMeta?.name || providerInfo.default_provider}</span>{' '}
-                <span className="text-xs opacity-80">({selectedProviderMeta?.model})</span>
-              </p>
-              {selectedProviderMeta?.is_mock ? (
-                <p className="mt-0.5 text-xs text-amber-300/90">
-                  Offline Mock Mode is active — drafts are deterministically generated from your text without calling an external LLM. Set{' '}
-                  <code>AI_DEFAULT_PROVIDER=gemini</code> and <code>GEMINI_API_KEY</code> in backend environment to switch to live generation.
+        <Card className="mb-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#E7E4DC] bg-[#F3F1EB] text-[#253B53]">
+                <Cpu size={16} />
+              </span>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-[#242424]">
+                    Provider: {selectedProviderMeta?.name || providerInfo.default_provider}
+                  </span>
+                  <span className="text-xs text-[#686868]">({selectedProviderMeta?.model})</span>
+                  {selectedProviderMeta?.is_mock ? (
+                    <Badge variant="warning">Offline Mock Mode</Badge>
+                  ) : (
+                    <Badge variant="success">Live Provider</Badge>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-[#686868]">
+                  {selectedProviderMeta?.is_mock
+                    ? 'Deterministic offline drafts are generated locally without external API calls. Configure AI_DEFAULT_PROVIDER=gemini and GEMINI_API_KEY in backend/.env for live generation.'
+                    : 'Drafts require explicit approval before saving to your Question Bank or attaching to a competition.'}
                 </p>
-              ) : (
-                <p className="mt-0.5 text-xs opacity-80">
-                  Live provider enabled. Drafts are never auto-published; review and approve before adding to a competition.
-                </p>
-              )}
+              </div>
             </div>
+            <Badge variant="neutral">
+              Max {providerInfo.limits?.max_questions_per_generation ?? 20} Q/job ·{' '}
+              {Math.round((providerInfo.limits?.max_file_size_bytes ?? 5242880) / (1024 * 1024))} MB upload
+            </Badge>
           </div>
-          <span className="rounded-full border border-current/30 px-3 py-1 text-xs font-semibold">
-            Max {providerInfo.limits?.max_questions_per_generation ?? 20} Q/job ·{' '}
-            {Math.round((providerInfo.limits?.max_file_size_bytes ?? 5242880) / (1024 * 1024))} MB max upload
+        </Card>
+      )}
+
+      {workspace && !orgActive && (
+        <Alert
+          error="This organization is not active. Platform approval is required before generating questions."
+          className="mb-5 mt-0"
+        />
+      )}
+      {workspace && orgActive && !canEdit && (
+        <div className="mb-5 flex items-center gap-2 rounded-lg border border-[#E7E4DC] bg-white px-4 py-3 text-sm text-[#686868]">
+          <AlertTriangle size={16} className="shrink-0 text-[#B78335]" />
+          <span>
+            You have <strong className="text-[#242424]">{workspace.role}</strong> access. You can view jobs and drafts, while generating, editing, approving, or rejecting requires editor, admin, or owner permissions.
           </span>
         </div>
       )}
 
-      {workspace && !orgActive && (
-        <Alert error="This organization is not active. Platform approval is required before generating questions." />
-      )}
-      {workspace && orgActive && !canEdit && (
-        <div className="mb-4 flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm text-slate-300">
-          <AlertTriangle size={16} className="text-amber-400" />
-          You have <strong>{workspace.role}</strong> access. Viewing history and drafts is allowed; generating, editing, approving, or rejecting requires editor, admin, or owner role.
-        </div>
-      )}
+      <Alert error={error} message={message} className="mb-5 mt-0" />
 
-      <Alert error={error} message={message} />
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-[400px_1fr]">
-        <div className="space-y-6">
-          <form onSubmit={handleGenerate} className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <h2 className="mb-4 flex items-center gap-2 text-lg font-bold">
-              <Sparkles size={18} className="text-amber-400" /> Source & Settings
-            </h2>
-
-            <div className="mb-4 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setInputMode('text')}
-                className={inputMode === 'text' ? buttonClass : secondaryButtonClass}
-              >
-                <FileText size={14} className="mr-1.5 inline" /> Paste text
-              </button>
-              <button
-                type="button"
-                onClick={() => setInputMode('file')}
-                className={inputMode === 'file' ? buttonClass : secondaryButtonClass}
-              >
-                <Upload size={14} className="mr-1.5 inline" /> Upload file
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              {inputMode === 'text' ? (
-                <>
-                  <input
-                    placeholder="Source title (optional, e.g. Biology Ch. 4)"
-                    value={sourceName}
-                    onChange={(e) => setSourceName(e.target.value)}
-                    className={inputClass}
-                  />
-                  <textarea
-                    required
-                    rows={7}
-                    minLength={40}
-                    placeholder="Paste study notes, lecture material, or reference text (at least 40 characters / 8 words)..."
-                    value={sourceText}
-                    onChange={(e) => setSourceText(e.target.value)}
-                    className={inputClass}
-                  />
-                </>
-              ) : (
-                <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950 p-4 text-sm">
-                  <label className="block cursor-pointer text-slate-300">
-                    <span className="font-semibold text-amber-300">Choose .pdf, .txt, or .md file</span>
-                    <input
-                      type="file"
-                      accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
-                      onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-                      className="mt-2 block w-full text-xs text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-slate-200"
-                    />
-                  </label>
-                  {selectedFile && (
-                    <p className="mt-2 text-xs text-emerald-300">
-                      Selected: {selectedFile.name} ({Math.max(1, Math.round(selectedFile.size / 1024))} KB)
-                    </p>
-                  )}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3 text-xs text-slate-400">
-                <label>
-                  Questions (1–{providerInfo?.limits?.max_questions_per_generation ?? 20})
-                  <input
-                    type="number"
-                    min={1}
-                    max={providerInfo?.limits?.max_questions_per_generation ?? 20}
-                    value={config.question_count}
-                    onChange={(e) => setConfig({ ...config, question_count: Number(e.target.value) })}
-                    className={`mt-1 ${inputClass}`}
-                  />
-                </label>
-                <label>
-                  Topic / focus
-                  <input
-                    value={config.topic}
-                    onChange={(e) => setConfig({ ...config, topic: e.target.value })}
-                    className={`mt-1 ${inputClass}`}
-                  />
-                </label>
-                <label>
-                  Difficulty
-                  <select
-                    value={config.difficulty}
-                    onChange={(e) => setConfig({ ...config, difficulty: e.target.value })}
-                    className={`mt-1 ${inputClass}`}
-                  >
-                    <option value="mixed">mixed</option>
-                    <option value="easy">easy</option>
-                    <option value="medium">medium</option>
-                    <option value="hard">hard</option>
-                  </select>
-                </label>
-                <label>
-                  Cognitive level
-                  <select
-                    value={config.cognitive_level}
-                    onChange={(e) => setConfig({ ...config, cognitive_level: e.target.value })}
-                    className={`mt-1 ${inputClass}`}
-                  >
-                    <option value="mixed">mixed</option>
-                    <option value="remembering">remembering</option>
-                    <option value="understanding">understanding</option>
-                    <option value="applying">applying</option>
-                    <option value="analyzing">analyzing</option>
-                  </select>
-                </label>
-                <label>
-                  Language
-                  <input
-                    value={config.language}
-                    onChange={(e) => setConfig({ ...config, language: e.target.value })}
-                    className={`mt-1 ${inputClass}`}
-                  />
-                </label>
-                <label>
-                  Provider
-                  <select
-                    disabled={!providerInfo?.allow_provider_override}
-                    value={config.provider}
-                    onChange={(e) => setConfig({ ...config, provider: e.target.value })}
-                    className={`mt-1 ${inputClass}`}
-                  >
-                    {(providerInfo?.providers || [{ name: 'mock', configured: true, is_mock: true }]).map((p) => (
-                      <option key={p.name} value={p.name} disabled={!p.configured}>
-                        {p.name} {p.is_mock ? '(Mock)' : p.configured ? '(Ready)' : '(No API key)'}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              <label className="flex items-center gap-2 text-sm text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={config.include_explanations}
-                  onChange={(e) => setConfig({ ...config, include_explanations: e.target.checked })}
-                />
-                Include explanations for each question
-              </label>
-
-              <button
-                type="submit"
-                disabled={generating || !canEdit || !orgActive}
-                className={`w-full ${buttonClass}`}
-              >
-                {generating ? 'Generating drafts...' : 'Generate draft questions'}
-              </button>
-            </div>
-          </form>
-
-          {usage && (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-              <h3 className="font-bold">Organization AI Usage</h3>
-              <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
-                <div className="rounded-xl bg-slate-950 p-3">
-                  <p className="text-slate-400">Jobs</p>
-                  <p className="mt-1 text-lg font-bold">{usage.summary?.total_jobs ?? 0}</p>
-                </div>
-                <div className="rounded-xl bg-slate-950 p-3">
-                  <p className="text-slate-400">Generated</p>
-                  <p className="mt-1 text-lg font-bold text-amber-300">{usage.summary?.total_generated_questions ?? 0}</p>
-                </div>
-                <div className="rounded-xl bg-slate-950 p-3">
-                  <p className="text-slate-400">Tokens</p>
-                  <p className="mt-1 text-lg font-bold">
-                    {usage.summary?.total_input_tokens != null || usage.summary?.total_output_tokens != null
-                      ? (usage.summary?.total_input_tokens || 0) + (usage.summary?.total_output_tokens || 0)
-                      : 'Mock'}
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <h3 className="mb-3 flex items-center gap-2 font-bold">
-              <History size={16} className="text-amber-400" /> Recent Generations ({jobs.length})
-            </h3>
-            {jobs.length === 0 ? (
-              <p className="text-sm text-slate-400">No generation jobs yet for this organization.</p>
-            ) : (
-              <div className="space-y-2">
-                {jobs.slice(0, 12).map((j) => (
+      <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
+        {/* Left Authoring Column */}
+        <div className="space-y-5">
+          <Card>
+            <CardHeader
+              title="Source & Settings"
+              description="Paste study material or upload a document."
+            />
+            <CardBody>
+              <form onSubmit={handleGenerate} className="space-y-4">
+                <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[#E7E4DC] bg-[#F3F1EB] p-1">
                   <button
-                    key={j.id}
                     type="button"
-                    onClick={() => selectJob(j.id)}
-                    className={`w-full rounded-xl border px-3 py-2.5 text-left text-xs transition ${
-                      activeJob?.id === j.id
-                        ? 'border-amber-400 bg-amber-400/10'
-                        : 'border-slate-800 bg-slate-950 hover:border-slate-700'
+                    onClick={() => setInputMode('text')}
+                    className={`flex h-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors ${
+                      inputMode === 'text' ? 'bg-white text-[#242424] shadow-xs' : 'text-[#686868] hover:text-[#242424]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-semibold text-slate-200">
-                        {j.source_metadata?.source_name || 'Generation job'}
-                      </span>
-                      <span className="rounded-full border border-slate-700 px-2 py-0.5 uppercase text-[10px] text-amber-300">
-                        {j.status}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-slate-400">
-                      {j.generated_count}/{j.requested_count} Qs · {j.provider}
-                      {j.is_mock ? ' (mock)' : ''} · {new Date(j.created_at).toLocaleString()}
-                    </p>
+                    <FileText size={14} /> Paste text
                   </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          {!activeJob ? (
-            <div className="rounded-2xl border border-slate-800 bg-slate-900 p-10 text-center">
-              <Sparkles size={32} className="mx-auto text-amber-400" />
-              <h2 className="mt-3 text-xl font-bold">Ready to generate question drafts</h2>
-              <p className="mx-auto mt-2 max-w-md text-sm text-slate-400">
-                Paste study notes or upload a PDF, TXT, or Markdown document on the left. Drafts appear here for editing and approval before entering your Question Bank.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-xl font-bold">
-                        {activeJob.source_metadata?.source_name || 'Generated Drafts'}
-                      </h2>
-                      {activeJob.is_mock && (
-                        <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-xs font-bold text-amber-300">
-                          OFFLINE MOCK
-                        </span>
-                      )}
-                      <span className="rounded-full border border-slate-700 px-2.5 py-0.5 text-xs uppercase text-slate-300">
-                        {activeJob.status}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-400">
-                      Provider: {activeJob.provider} ({activeJob.model}) · {activeJob.generated_count}/{activeJob.requested_count} generated ·{' '}
-                      {activeJob.duration_ms ?? 0} ms
-                      {activeJob.source_metadata?.char_count ? ` · ${activeJob.source_metadata.char_count} chars` : ''}
-                      {activeJob.source_metadata?.truncated ? ' (truncated)' : ''}
-                    </p>
-                    {activeJob.error_message && (
-                      <p className="mt-2 text-xs text-red-300">Error: {activeJob.error_message}</p>
-                    )}
-                  </div>
-                  {activeJob.source_metadata?.extracted_preview && (
-                    <button
-                      type="button"
-                      onClick={() => setShowPreview((v) => !v)}
-                      className={secondaryButtonClass}
-                    >
-                      {showPreview ? 'Hide source preview' : 'Show source preview'}
-                    </button>
-                  )}
-                </div>
-
-                {showPreview && activeJob.source_metadata?.extracted_preview && (
-                  <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300">
-                    {activeJob.source_metadata.extracted_preview}
-                  </pre>
-                )}
-
-                <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-slate-800 pt-4">
-                  <div className="flex flex-wrap items-end gap-3">
-                    <label className="text-xs text-slate-400">
-                      Optional: Attach approved questions to competition
-                      <select
-                        value={targetCompetitionId}
-                        onChange={(e) => setTargetCompetitionId(e.target.value)}
-                        className="mt-1 block rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
-                      >
-                        <option value="">Question Bank only (do not attach)</option>
-                        {competitions.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.title} ({c.status} · {c.competition_code})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {targetCompetitionId && (
-                      <label className="text-xs text-slate-400">
-                        Time limit (sec)
-                        <input
-                          type="number"
-                          min={5}
-                          max={180}
-                          placeholder="Default"
-                          value={timeLimitOverride}
-                          onChange={(e) => setTimeLimitOverride(e.target.value)}
-                          className="mt-1 block w-28 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
-                        />
-                      </label>
-                    )}
-                  </div>
-
                   <button
                     type="button"
-                    disabled={!canEdit || pendingCount === 0 || busyAction === 'approve-all'}
-                    onClick={approveAllPending}
-                    className={buttonClass}
+                    onClick={() => setInputMode('file')}
+                    className={`flex h-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors ${
+                      inputMode === 'file' ? 'bg-white text-[#242424] shadow-xs' : 'text-[#686868] hover:text-[#242424]'
+                    }`}
                   >
-                    <CheckCheck size={15} className="mr-1.5 inline" />
-                    {busyAction === 'approve-all'
-                      ? 'Approving...'
-                      : `Approve all pending (${pendingCount})`}
+                    <Upload size={14} /> Upload file
                   </button>
                 </div>
 
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {['all', 'pending', 'approved', 'rejected'].map((st) => (
+                {inputMode === 'text' ? (
+                  <div className="space-y-3">
+                    <Field label="Source title (optional)" htmlFor="ai-source-name">
+                      <input
+                        id="ai-source-name"
+                        placeholder="e.g. Biology Chapter 4 Notes"
+                        value={sourceName}
+                        onChange={(e) => setSourceName(e.target.value)}
+                        className={inputClass}
+                      />
+                    </Field>
+                    <Field
+                      label="Learning material"
+                      htmlFor="ai-source-text"
+                      hint="Minimum 40 characters and 8 words."
+                    >
+                      <textarea
+                        id="ai-source-text"
+                        ref={sourceInputRef}
+                        required
+                        rows={6}
+                        minLength={40}
+                        placeholder="Paste your learning material here..."
+                        value={sourceText}
+                        onChange={(e) => setSourceText(e.target.value)}
+                        className={textareaClass}
+                      />
+                    </Field>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-[#D9D5CB] bg-[#FAF9F6] p-4">
+                    <label htmlFor="ai-file-upload" className="block cursor-pointer text-xs font-medium text-[#242424]">
+                      Upload .pdf, .txt, or .md document
+                      <input
+                        id="ai-file-upload"
+                        type="file"
+                        accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+                        onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                        className="mt-2 block w-full text-xs text-[#686868] file:mr-3 file:rounded-md file:border file:border-[#D9D5CB] file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-[#242424] hover:file:bg-[#F3F1EB]"
+                      />
+                    </label>
+                    {selectedFile && (
+                      <p className="mt-2 text-xs font-medium text-[#34785B]">
+                        Selected: {selectedFile.name} ({Math.max(1, Math.round(selectedFile.size / 1024))} KB)
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <Field
+                    label={`Questions (1–${providerInfo?.limits?.max_questions_per_generation ?? 20})`}
+                    htmlFor="ai-count"
+                  >
+                    <input
+                      id="ai-count"
+                      type="number"
+                      min={1}
+                      max={providerInfo?.limits?.max_questions_per_generation ?? 20}
+                      value={config.question_count}
+                      onChange={(e) => setConfig({ ...config, question_count: Number(e.target.value) })}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Topic / focus" htmlFor="ai-topic">
+                    <input
+                      id="ai-topic"
+                      value={config.topic}
+                      onChange={(e) => setConfig({ ...config, topic: e.target.value })}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Difficulty" htmlFor="ai-difficulty">
+                    <select
+                      id="ai-difficulty"
+                      value={config.difficulty}
+                      onChange={(e) => setConfig({ ...config, difficulty: e.target.value })}
+                      className={selectClass}
+                    >
+                      <option value="mixed">mixed</option>
+                      <option value="easy">easy</option>
+                      <option value="medium">medium</option>
+                      <option value="hard">hard</option>
+                    </select>
+                  </Field>
+                  <Field label="Cognitive level" htmlFor="ai-cognitive">
+                    <select
+                      id="ai-cognitive"
+                      value={config.cognitive_level}
+                      onChange={(e) => setConfig({ ...config, cognitive_level: e.target.value })}
+                      className={selectClass}
+                    >
+                      <option value="mixed">mixed</option>
+                      <option value="remembering">remembering</option>
+                      <option value="understanding">understanding</option>
+                      <option value="applying">applying</option>
+                      <option value="analyzing">analyzing</option>
+                    </select>
+                  </Field>
+                  <Field label="Language" htmlFor="ai-language">
+                    <input
+                      id="ai-language"
+                      value={config.language}
+                      onChange={(e) => setConfig({ ...config, language: e.target.value })}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Provider" htmlFor="ai-provider">
+                    <select
+                      id="ai-provider"
+                      disabled={!providerInfo?.allow_provider_override}
+                      value={config.provider}
+                      onChange={(e) => setConfig({ ...config, provider: e.target.value })}
+                      className={selectClass}
+                    >
+                      {(providerInfo?.providers || [{ name: 'mock', configured: true, is_mock: true }]).map((p) => (
+                        <option key={p.name} value={p.name} disabled={!p.configured}>
+                          {p.name} {p.is_mock ? '(Mock)' : p.configured ? '(Ready)' : '(No API key)'}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#242424]">
+                  <input
+                    type="checkbox"
+                    checked={config.include_explanations}
+                    onChange={(e) => setConfig({ ...config, include_explanations: e.target.checked })}
+                    className="h-4 w-4 accent-[#253B53]"
+                  />
+                  Include answer explanations for each draft
+                </label>
+
+                <Button type="submit" disabled={generating || !canEdit || !orgActive} className="w-full !h-10">
+                  <Sparkles size={15} />
+                  {generating ? 'Generating drafts...' : 'Generate Questions'}
+                </Button>
+              </form>
+            </CardBody>
+          </Card>
+
+          {usage && (
+            <Card>
+              <CardHeader title="Organization Usage" />
+              <CardBody>
+                <div className="grid grid-cols-3 gap-2.5 text-center">
+                  <div className="rounded-lg border border-[#E7E4DC] bg-[#FAF9F6] p-3">
+                    <p className="text-[11px] font-medium text-[#686868]">Jobs</p>
+                    <p className="mt-1 text-lg font-semibold text-[#242424]">{usage.summary?.total_jobs ?? 0}</p>
+                  </div>
+                  <div className="rounded-lg border border-[#E7E4DC] bg-[#FAF9F6] p-3">
+                    <p className="text-[11px] font-medium text-[#686868]">Drafts</p>
+                    <p className="mt-1 text-lg font-semibold text-[#253B53]">
+                      {usage.summary?.total_generated_questions ?? 0}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-[#E7E4DC] bg-[#FAF9F6] p-3">
+                    <p className="text-[11px] font-medium text-[#686868]">Tokens</p>
+                    <p className="mt-1 text-lg font-semibold text-[#242424]">
+                      {usage.summary?.total_input_tokens != null || usage.summary?.total_output_tokens != null
+                        ? (usage.summary?.total_input_tokens || 0) + (usage.summary?.total_output_tokens || 0)
+                        : '—'}
+                    </p>
+                  </div>
+                </div>
+              </CardBody>
+            </Card>
+          )}
+
+          <Card>
+            <CardHeader
+              title={`Generation History (${jobs.length})`}
+              action={<History size={16} className="text-[#686868]" />}
+            />
+            <CardBody>
+              {jobs.length === 0 ? (
+                <EmptyState
+                  icon={History}
+                  title="No AI generation jobs yet."
+                  description="Submit pasted text or a document above to generate your first batch of drafts."
+                  action={
+                    <Button variant="secondary" size="sm" onClick={() => sourceInputRef.current?.focus()}>
+                      Generate Questions
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="space-y-2">
+                  {jobs.slice(0, 12).map((j) => (
                     <button
-                      key={st}
+                      key={j.id}
                       type="button"
-                      onClick={() => setDraftFilter(st)}
-                      className={`rounded-lg px-3 py-1 text-xs font-semibold capitalize ${
-                        draftFilter === st
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'border border-slate-700 text-slate-300'
+                      onClick={() => selectJob(j.id)}
+                      className={`w-full rounded-lg border px-3 py-2.5 text-left text-xs transition-colors ${
+                        activeJob?.id === j.id
+                          ? 'border-[#253B53] bg-[#253B53]/5'
+                          : 'border-[#E7E4DC] bg-[#FAF9F6] hover:bg-[#F3F1EB]'
                       }`}
                     >
-                      {st}{' '}
-                      {st === 'all'
-                        ? `(${drafts.length})`
-                        : `(${drafts.filter((d) => d.review_status === st).length})`}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-[#242424]">
+                          {j.source_metadata?.source_name || 'Generation job'}
+                        </span>
+                        <Badge variant={j.status === 'completed' ? 'success' : j.status === 'failed' ? 'danger' : 'warning'}>
+                          {j.status}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-[#686868]">
+                        {j.generated_count}/{j.requested_count} Qs · {j.provider}
+                        {j.is_mock ? ' (mock)' : ''} · {new Date(j.created_at).toLocaleString()}
+                      </p>
                     </button>
                   ))}
                 </div>
-              </div>
+              )}
+            </CardBody>
+          </Card>
+        </div>
+
+        {/* Right Draft Review Queue */}
+        <div className="min-w-0 space-y-4">
+          {!activeJob ? (
+            <EmptyState
+              icon={Sparkles}
+              title="Ready to generate question drafts"
+              description="Paste study notes or upload a PDF, TXT, or Markdown document on the left. Drafts appear here for editing and approval before entering your Question Bank."
+              className="py-16"
+            />
+          ) : (
+            <>
+              <Card>
+                <CardBody className="space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-semibold text-[#242424]">
+                          {activeJob.source_metadata?.source_name || 'Generated Drafts'}
+                        </h2>
+                        {activeJob.is_mock && <Badge variant="warning">Offline Mock</Badge>}
+                        <Badge
+                          variant={
+                            activeJob.status === 'completed'
+                              ? 'success'
+                              : activeJob.status === 'failed'
+                              ? 'danger'
+                              : 'warning'
+                          }
+                        >
+                          {activeJob.status}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-xs text-[#686868]">
+                        Provider: {activeJob.provider} ({activeJob.model}) · {activeJob.generated_count}/
+                        {activeJob.requested_count} generated · {activeJob.duration_ms ?? 0} ms
+                        {activeJob.source_metadata?.char_count ? ` · ${activeJob.source_metadata.char_count} chars` : ''}
+                        {activeJob.source_metadata?.truncated ? ' (truncated)' : ''}
+                      </p>
+                      {activeJob.error_message && (
+                        <p className="mt-2 text-xs font-medium text-[#B94A48]">Error: {activeJob.error_message}</p>
+                      )}
+                    </div>
+                    {activeJob.source_metadata?.extracted_preview && (
+                      <Button variant="secondary" size="sm" onClick={() => setShowPreview((v) => !v)}>
+                        {showPreview ? 'Hide source preview' : 'Show source preview'}
+                      </Button>
+                    )}
+                  </div>
+
+                  {showPreview && activeJob.source_metadata?.extracted_preview && (
+                    <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-[#E7E4DC] bg-[#FAF9F6] p-3 text-xs text-[#686868]">
+                      {activeJob.source_metadata.extracted_preview}
+                    </pre>
+                  )}
+
+                  <div className="flex flex-wrap items-end justify-between gap-3 border-t border-[#E7E4DC] pt-4">
+                    <div className="flex flex-wrap items-end gap-3">
+                      <Field label="Target competition (optional)" htmlFor="ai-target-comp">
+                        <select
+                          id="ai-target-comp"
+                          value={targetCompetitionId}
+                          onChange={(e) => setTargetCompetitionId(e.target.value)}
+                          className={`${selectClass} !w-auto min-w-[230px]`}
+                        >
+                          <option value="">Question Bank only (do not attach)</option>
+                          {competitions.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.title} ({c.status} · {c.competition_code})
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      {targetCompetitionId && (
+                        <Field label="Time limit (sec)" htmlFor="ai-time-limit">
+                          <input
+                            id="ai-time-limit"
+                            type="number"
+                            min={5}
+                            max={180}
+                            placeholder="Default"
+                            value={timeLimitOverride}
+                            onChange={(e) => setTimeLimitOverride(e.target.value)}
+                            className={`${inputClass} !w-28`}
+                          />
+                        </Field>
+                      )}
+                    </div>
+
+                    <Button
+                      disabled={!canEdit || pendingCount === 0 || busyAction === 'approve-all'}
+                      onClick={approveAllPending}
+                    >
+                      <CheckCheck size={15} />
+                      {busyAction === 'approve-all'
+                        ? 'Approving...'
+                        : `Approve all pending (${pendingCount})`}
+                    </Button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 border-t border-[#E7E4DC] pt-3">
+                    {['all', 'pending', 'approved', 'rejected'].map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setDraftFilter(st)}
+                        className={`rounded-md px-3 py-1 text-xs font-medium capitalize transition-colors ${
+                          draftFilter === st
+                            ? 'bg-[#253B53] text-white'
+                            : 'border border-[#E7E4DC] bg-[#FAF9F6] text-[#686868] hover:text-[#242424]'
+                        }`}
+                      >
+                        {st}{' '}
+                        {st === 'all'
+                          ? `(${drafts.length})`
+                          : `(${drafts.filter((d) => d.review_status === st).length})`}
+                      </button>
+                    ))}
+                  </div>
+                </CardBody>
+              </Card>
 
               {filteredDrafts.length === 0 ? (
-                <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 text-sm text-slate-400">
-                  No drafts match this filter.
-                </div>
+                <Card className="p-6 text-sm text-[#686868]">No drafts match this filter.</Card>
               ) : (
                 filteredDrafts.map((draft, idx) => {
                   const isEditing = editingDraftId === draft.id
                   return (
-                    <div key={draft.id} className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-bold text-slate-400">#{idx + 1}</span>
-                          <span
-                            className={`rounded-full border px-2.5 py-0.5 font-semibold uppercase ${
-                              STATUS_BADGE[draft.review_status] || 'border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {draft.review_status}
-                          </span>
-                          {activeJob.is_mock && (
-                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-amber-300">
-                              Mock draft
-                            </span>
+                    <Card key={draft.id}>
+                      <CardBody className="space-y-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="mr-1 text-xs font-semibold text-[#929292]">#{idx + 1}</span>
+                            <Badge variant={STATUS_BADGE_VARIANT[draft.review_status] || 'neutral'}>
+                              {draft.review_status}
+                            </Badge>
+                            {activeJob.is_mock && <Badge variant="warning">Mock draft</Badge>}
+                            <Badge variant="neutral">{draft.difficulty}</Badge>
+                            <Badge variant="neutral">{draft.topic}</Badge>
+                            <Badge variant="neutral">{draft.cognitive_level}</Badge>
+                          </div>
+
+                          {canEdit && draft.review_status !== 'approved' && !isEditing && (
+                            <div className="flex flex-wrap gap-1.5">
+                              <Button variant="secondary" size="sm" onClick={() => startEdit(draft)}>
+                                <Edit3 size={13} /> Edit
+                              </Button>
+                              {draft.review_status === 'pending' && (
+                                <>
+                                  <Button
+                                    size="sm"
+                                    disabled={busyAction === `approve-${draft.id}`}
+                                    onClick={() => approveDraft(draft.id)}
+                                  >
+                                    <Check size={13} /> Approve
+                                  </Button>
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    disabled={busyAction === `reject-${draft.id}`}
+                                    onClick={() => rejectDraft(draft.id)}
+                                  >
+                                    <X size={13} /> Reject
+                                  </Button>
+                                </>
+                              )}
+                            </div>
                           )}
-                          <span className="rounded-full border border-slate-700 px-2.5 py-0.5 text-slate-300">
-                            {draft.difficulty}
-                          </span>
-                          <span className="rounded-full border border-slate-700 px-2.5 py-0.5 text-slate-300">
-                            {draft.topic}
-                          </span>
-                          <span className="rounded-full border border-slate-700 px-2.5 py-0.5 text-slate-300">
-                            {draft.cognitive_level}
-                          </span>
                         </div>
 
-                        {canEdit && draft.review_status !== 'approved' && !isEditing && (
-                          <div className="flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              onClick={() => startEdit(draft)}
-                              className={secondaryButtonClass}
-                            >
-                              <Edit3 size={14} className="mr-1 inline" /> Edit
-                            </button>
-                            {draft.review_status === 'pending' && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={busyAction === `approve-${draft.id}`}
-                                  onClick={() => approveDraft(draft.id)}
-                                  className={buttonClass}
-                                >
-                                  <Check size={14} className="mr-1 inline" /> Approve
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busyAction === `reject-${draft.id}`}
-                                  onClick={() => rejectDraft(draft.id)}
-                                  className={dangerButtonClass}
-                                >
-                                  <X size={14} className="mr-1 inline" /> Reject
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {isEditing && editForm ? (
-                        <div className="mt-4 space-y-3">
-                          <textarea
-                            rows={3}
-                            value={editForm.question_text}
-                            onChange={(e) => setEditForm({ ...editForm, question_text: e.target.value })}
-                            className={inputClass}
-                          />
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            {editForm.options.map((opt, oIdx) => (
-                              <div key={opt.id} className="flex items-center gap-2">
-                                <span className="w-6 text-xs font-bold text-slate-400">{opt.id}</span>
+                        {isEditing && editForm ? (
+                          <div className="space-y-3 border-t border-[#E7E4DC] pt-3">
+                            <Field label="Question text" htmlFor={`edit-q-${draft.id}`}>
+                              <textarea
+                                id={`edit-q-${draft.id}`}
+                                rows={3}
+                                value={editForm.question_text}
+                                onChange={(e) => setEditForm({ ...editForm, question_text: e.target.value })}
+                                className={textareaClass}
+                              />
+                            </Field>
+                            <div className="grid gap-2.5 sm:grid-cols-2">
+                              {editForm.options.map((opt, oIdx) => (
+                                <div key={opt.id} className="flex items-center gap-2">
+                                  <span className="w-5 text-xs font-semibold text-[#686868]">{opt.id}</span>
+                                  <input
+                                    aria-label={`Option ${opt.id}`}
+                                    value={opt.text}
+                                    onChange={(e) =>
+                                      setEditForm({
+                                        ...editForm,
+                                        options: editForm.options.map((item, i) =>
+                                          i === oIdx ? { ...item, text: e.target.value } : item
+                                        ),
+                                      })
+                                    }
+                                    className={inputClass}
+                                  />
+                                  <label className="flex shrink-0 cursor-pointer items-center gap-1 text-xs font-medium text-[#686868]">
+                                    <input
+                                      type="radio"
+                                      name={`correct-${draft.id}`}
+                                      checked={editForm.correct_option === opt.id}
+                                      onChange={() => setEditForm({ ...editForm, correct_option: opt.id })}
+                                      className="h-4 w-4 accent-[#253B53]"
+                                    />
+                                    Correct
+                                  </label>
+                                </div>
+                              ))}
+                            </div>
+                            <div className="grid gap-3 sm:grid-cols-3">
+                              <Field label="Topic" htmlFor={`edit-topic-${draft.id}`}>
                                 <input
-                                  value={opt.text}
-                                  onChange={(e) =>
-                                    setEditForm({
-                                      ...editForm,
-                                      options: editForm.options.map((item, i) =>
-                                        i === oIdx ? { ...item, text: e.target.value } : item
-                                      ),
-                                    })
-                                  }
+                                  id={`edit-topic-${draft.id}`}
+                                  value={editForm.topic}
+                                  onChange={(e) => setEditForm({ ...editForm, topic: e.target.value })}
                                   className={inputClass}
                                 />
-                                <label className="flex shrink-0 items-center gap-1 text-xs text-slate-300">
-                                  <input
-                                    type="radio"
-                                    name={`correct-${draft.id}`}
-                                    checked={editForm.correct_option === opt.id}
-                                    onChange={() => setEditForm({ ...editForm, correct_option: opt.id })}
-                                  />
-                                  Correct
-                                </label>
-                              </div>
-                            ))}
-                          </div>
-                          <div className="grid gap-3 sm:grid-cols-3">
-                            <input
-                              placeholder="Topic"
-                              value={editForm.topic}
-                              onChange={(e) => setEditForm({ ...editForm, topic: e.target.value })}
-                              className={inputClass}
-                            />
-                            <select
-                              value={editForm.difficulty}
-                              onChange={(e) => setEditForm({ ...editForm, difficulty: e.target.value })}
-                              className={inputClass}
-                            >
-                              <option value="easy">easy</option>
-                              <option value="medium">medium</option>
-                              <option value="hard">hard</option>
-                            </select>
-                            <select
-                              value={editForm.cognitive_level}
-                              onChange={(e) => setEditForm({ ...editForm, cognitive_level: e.target.value })}
-                              className={inputClass}
-                            >
-                              <option value="remembering">remembering</option>
-                              <option value="understanding">understanding</option>
-                              <option value="applying">applying</option>
-                              <option value="analyzing">analyzing</option>
-                            </select>
-                          </div>
-                          <input
-                            placeholder="Source reference"
-                            value={editForm.source_reference}
-                            onChange={(e) => setEditForm({ ...editForm, source_reference: e.target.value })}
-                            className={inputClass}
-                          />
-                          <textarea
-                            rows={2}
-                            placeholder="Explanation (optional)"
-                            value={editForm.explanation}
-                            onChange={(e) => setEditForm({ ...editForm, explanation: e.target.value })}
-                            className={inputClass}
-                          />
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              disabled={busyAction === `save-${draft.id}`}
-                              onClick={() => saveEdit(draft.id)}
-                              className={buttonClass}
-                            >
-                              {busyAction === `save-${draft.id}` ? 'Saving...' : 'Save changes'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingDraftId(null)
-                                setEditForm(null)
-                              }}
-                              className={secondaryButtonClass}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <h3 className="mt-3 text-lg font-bold">{draft.question_text}</h3>
-                          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                            {(draft.options || []).map((opt) => {
-                              const isCorrect = opt.id === draft.correct_option
-                              return (
-                                <div
-                                  key={opt.id}
-                                  className={`rounded-xl border px-3.5 py-2.5 text-sm ${
-                                    isCorrect
-                                      ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-200'
-                                      : 'border-slate-800 bg-slate-950 text-slate-300'
-                                  }`}
+                              </Field>
+                              <Field label="Difficulty" htmlFor={`edit-diff-${draft.id}`}>
+                                <select
+                                  id={`edit-diff-${draft.id}`}
+                                  value={editForm.difficulty}
+                                  onChange={(e) => setEditForm({ ...editForm, difficulty: e.target.value })}
+                                  className={selectClass}
                                 >
-                                  <span className="mr-2 font-bold">{opt.id}.</span>
-                                  {opt.text}
-                                </div>
-                              )
-                            })}
+                                  <option value="easy">easy</option>
+                                  <option value="medium">medium</option>
+                                  <option value="hard">hard</option>
+                                </select>
+                              </Field>
+                              <Field label="Cognitive level" htmlFor={`edit-cog-${draft.id}`}>
+                                <select
+                                  id={`edit-cog-${draft.id}`}
+                                  value={editForm.cognitive_level}
+                                  onChange={(e) => setEditForm({ ...editForm, cognitive_level: e.target.value })}
+                                  className={selectClass}
+                                >
+                                  <option value="remembering">remembering</option>
+                                  <option value="understanding">understanding</option>
+                                  <option value="applying">applying</option>
+                                  <option value="analyzing">analyzing</option>
+                                </select>
+                              </Field>
+                            </div>
+                            <Field label="Source reference" htmlFor={`edit-ref-${draft.id}`}>
+                              <input
+                                id={`edit-ref-${draft.id}`}
+                                value={editForm.source_reference}
+                                onChange={(e) => setEditForm({ ...editForm, source_reference: e.target.value })}
+                                className={inputClass}
+                              />
+                            </Field>
+                            <Field label="Explanation" htmlFor={`edit-exp-${draft.id}`}>
+                              <textarea
+                                id={`edit-exp-${draft.id}`}
+                                rows={2}
+                                value={editForm.explanation}
+                                onChange={(e) => setEditForm({ ...editForm, explanation: e.target.value })}
+                                className={textareaClass}
+                              />
+                            </Field>
+                            <div className="flex flex-wrap gap-2">
+                              <Button
+                                disabled={busyAction === `save-${draft.id}`}
+                                onClick={() => saveEdit(draft.id)}
+                              >
+                                {busyAction === `save-${draft.id}` ? 'Saving...' : 'Save changes'}
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                onClick={() => {
+                                  setEditingDraftId(null)
+                                  setEditForm(null)
+                                }}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
                           </div>
-                          {draft.explanation && (
-                            <p className="mt-3 text-sm text-slate-300">
-                              <strong className="text-slate-200">Explanation:</strong> {draft.explanation}
-                            </p>
-                          )}
-                          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                            <span>Source: {draft.source_reference}</span>
-                            {draft.saved_question_id && (
-                              <span className="text-emerald-300">
-                                Saved Question ID: <code>{draft.saved_question_id}</code>
-                              </span>
+                        ) : (
+                          <>
+                            <h3 className="text-base font-semibold leading-snug text-[#242424]">
+                              {draft.question_text}
+                            </h3>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {(draft.options || []).map((opt) => {
+                                const isCorrect = opt.id === draft.correct_option
+                                return (
+                                  <div
+                                    key={opt.id}
+                                    className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-sm ${
+                                      isCorrect
+                                        ? 'border-[#34785B] bg-[#34785B]/8 font-medium text-[#242424]'
+                                        : 'border-[#E7E4DC] bg-[#FAF9F6] text-[#686868]'
+                                    }`}
+                                  >
+                                    <span>
+                                      <strong className="mr-2 font-semibold text-[#242424]">{opt.id}.</strong>
+                                      {opt.text}
+                                    </span>
+                                    {isCorrect && <Check size={14} className="shrink-0 text-[#34785B]" />}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                            {draft.explanation && (
+                              <p className="rounded-lg border border-[#E7E4DC] bg-[#FAF9F6] px-3.5 py-2.5 text-xs leading-relaxed text-[#686868]">
+                                <strong className="text-[#242424]">Explanation:</strong> {draft.explanation}
+                              </p>
                             )}
-                          </div>
-                        </>
-                      )}
-                    </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E7E4DC] pt-2.5 text-xs text-[#686868]">
+                              <span>Source: {draft.source_reference}</span>
+                              {draft.saved_question_id && (
+                                <span className="font-medium text-[#34785B]">
+                                  Saved Question ID: <code>{draft.saved_question_id}</code>
+                                </span>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </CardBody>
+                    </Card>
                   )
                 })
               )}

@@ -6,7 +6,7 @@ from fastapi import WebSocket
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from app.core.config import settings
-from app.core.observability import metrics
+from app.core.observability import logger, metrics
 
 
 class ConnectionManager:
@@ -24,6 +24,8 @@ class ConnectionManager:
     async def start(self):
         if self.redis is None:
             self.redis = self._new_redis()
+        if settings.environment.lower() == "production":
+            await self.redis.ping()
         if not self.listener_task:
             self.listener_task = asyncio.create_task(self._listen_loop())
         if settings.auto_advance_enabled and not self.scheduler_task:
@@ -93,7 +95,8 @@ class ConnectionManager:
                 json.dumps({"session_id": session_id, "event": event, "source": self.instance_id}),
             )
         except (RedisError, OSError, RuntimeError):
-            pass
+            metrics.inc("ws_redis_publish_errors")
+            logger.exception("Failed to publish WebSocket event to Redis")
 
     async def deliver(self, session_id: str, event: dict):
         async with self.lock:

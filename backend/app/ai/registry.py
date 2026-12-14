@@ -17,6 +17,8 @@ def get_provider(name: str | None = None) -> AIProvider:
     chosen = (name or settings.ai_default_provider or "mock").strip().lower()
     if chosen not in _PROVIDERS:
         raise AIProviderConfigError(f"Unsupported AI provider '{chosen}'")
+    if settings.environment.lower() == "production" and _PROVIDERS[chosen].is_mock:
+        raise AIProviderConfigError("Mock AI generation is disabled in production")
     provider = _PROVIDERS[chosen]
     provider.validate_config()
     return provider

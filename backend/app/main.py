@@ -2,21 +2,23 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from app.api.routes import api
 from app.api.sessions import handle_session_socket
-from app.core.config import settings
+from app.core.config import allowed_cors_origins, settings
 from app.core.observability import RequestObservabilityMiddleware, metrics
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, engine
 from app.realtime.manager import manager
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await manager.start()
     try:
+        await manager.start()
         yield
     finally:
         await manager.stop()
+        engine.dispose()
 
 
 app = FastAPI(
@@ -28,7 +30,7 @@ app = FastAPI(
 app.add_middleware(RequestObservabilityMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_url, "http://localhost:5173"],
+    allow_origins=allowed_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -65,6 +67,8 @@ async def readiness():
     try:
         db.execute(text("SELECT 1"))
         db_ok = True
+    except SQLAlchemyError:
+        db_ok = False
     finally:
         db.close()
     try:
@@ -72,6 +76,10 @@ async def readiness():
     except Exception:
         redis_ok = False
     if not db_ok:
+        metrics.inc("readiness_database_errors")
+    if not redis_ok:
+        metrics.inc("readiness_redis_errors")
+    if not db_ok or (settings.environment.lower() == "production" and not redis_ok):
         raise HTTPException(503, {"database": db_ok, "redis": redis_ok})
     return {"status": "ready", "database": db_ok, "redis": redis_ok}
 
