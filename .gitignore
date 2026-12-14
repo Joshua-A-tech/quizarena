@@ -1,6 +1,8 @@
 .env
 .env.*
 !.env.example
+deployment.env
+vercel.env
 .venv/
 venv/
 __pycache__/
@@ -14,3 +16,4 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+.neon

@@ -9,49 +9,64 @@ docker compose up --build
 docker compose exec backend python -m app.scripts.bootstrap_admin
 ```
 
-## Render Blueprint
+## Render free trial with Neon
 
-`render.yaml` defines a static frontend, FastAPI web service, managed PostgreSQL
-database, and private Key Value instance. The backend, database, and Key Value
-are placed in Oregon; Render serves the static frontend through its global CDN.
-Connect this repository to Render and create a Blueprint from `render.yaml`.
-The API uses the database's internal connection string, and the API and Key
-Value service communicate over Render's private network. The frontend is
-served over HTTPS and rewrites client-side routes to `index.html`.
+For the manual free-tier setup, create a Neon Postgres project and copy its
+pooled connection string from **Connect**. Use the pooled host (with
+`-pooler`), and keep Neon's `sslmode=require` and `channel_binding=require`
+parameters. The application normalizes the URL for psycopg 3 and requires TLS
+in production. Create a Render Key Value in the same region as the API and use
+its internal connection string.
 
-The Blueprint generates `SECRET_KEY` in Render and deliberately requests the
-remaining secret values during setup; enter them in Render's Environment
-settings and never in Git:
+Copy `deployment.env.example` to `deployment.env`, fill in the values locally,
+then import it in the Render API service under **Environment → Add variable →
+Import from .env**. The local `deployment.env` is gitignored. Set
+`GEMINI_API_KEY` only in this private file/Render environment, never in the
+frontend. Set a unique `SECRET_KEY`, a non-default admin email, and a unique
+admin password of at least 16 characters. The API refuses production startup
+if PostgreSQL, Redis, Gemini, secure secrets, or the required no-mock settings
+are missing.
 
-- `GEMINI_API_KEY`: a valid Google Gemini API key.
-- `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`: credentials for the
-  initial platform administrator; use a non-default email and a unique
-  password of at least 16 characters.
+Create the API as a Web Service from the GitHub repository (`main` branch),
+with root directory `backend` and build command `pip install -r
+requirements.txt`. For a free instance, use this start command because free
+services don't support a pre-deploy command or Shell:
 
-The API refuses production startup if the database is SQLite, Redis is not
-configured, the JWT secret or bootstrap password is insecure, Gemini is not
-configured as the default provider, or mock fallback/provider overrides are
-enabled. Do not configure any API secrets on the static site. The supported
-production model is `gemini-2.5-flash`; adjust `GEMINI_MODEL` in the API
-environment only to a model available to the Google project.
-
-Render runs `alembic upgrade head` once as the pre-deploy command, rather than
-at each API process startup. Check the deployment log for the migration result.
-After the API is healthy, use Render's private Shell on the API service to
-bootstrap the first administrator:
-
-```bash
-python -m app.scripts.bootstrap_admin
+```sh
+alembic upgrade head && python -m app.scripts.bootstrap_admin && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
 ```
 
-This is an operator-only command; there is no public bootstrap endpoint. Store
-the admin credentials in an approved password manager and rotate them after
-initial login.
+The migration command runs at each startup, and the admin bootstrap is
+idempotent. Keep one API instance. For a paid Blueprint deployment,
+`render.yaml` instead runs migrations in `preDeployCommand`.
 
-The frontend reads `VITE_API_BASE_URL` at build time as the API origin, and
-appends `/api/v1`. It rejects non-HTTPS API URLs in production. Set both
-`FRONTEND_URL` and `CORS_ORIGINS` on the API to the exact deployed frontend
-origin when using a custom domain.
+For the Vercel frontend, set `VITE_API_BASE_URL` from `vercel.env.example` to
+the API HTTPS origin. It is a public build-time URL, not a secret. Set
+`FRONTEND_URL` and `CORS_ORIGINS` in Render to the exact Vercel origin. The
+frontend appends `/api/v1` and derives secure `wss:` WebSocket URLs.
+
+## Limits and verification
+
+Render's free API sleeps after inactivity and can take about a minute to wake;
+WebSocket sessions can disconnect. Free Render Postgres is limited to 1 GB,
+has no backups, and expires after 30 days. Free Key Value data is not persisted
+across restarts. Treat this as a demo only and export the Neon database before
+changing hosts. Keep `SECRET_KEY` unchanged when migrating if existing JWTs
+should remain valid.
+
+Uploaded documents are extracted synchronously and aren't retained as files;
+the extracted preview and document metadata are stored with generation jobs.
+AI generation also runs inside the API request rather than a durable worker.
+Don't rely on in-progress generation surviving an API restart. The
+auto-advance scheduler runs inside the API process, so don't scale above one
+API instance while it is enabled. Redis pub/sub fans out WebSocket events but
+doesn't coordinate that scheduler.
+
+Verify `/health`, `/health/ready`, frontend route refresh, organization
+registration and approval, tenant-scoped operations, and a small Gemini
+generation request with a non-sensitive text fixture. Confirm the job reports
+Gemini, then approve a draft and check the organization's question bank. Never
+include API keys in logs or test output.
 
 ## Operational limits and verification
 

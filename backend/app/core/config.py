@@ -1,3 +1,4 @@
+from urllib.parse import urlsplit
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -6,6 +7,7 @@ class Settings(BaseSettings):
     app_name: str = "QuizArena"
     environment: str = "development"
     database_url: str = "sqlite:///./quizarena.db"
+    database_url_unpooled: str = ""
     redis_url: str = "redis://localhost:6379/0"
     secret_key: str = "development-only-change-this-secret"
     access_token_expire_minutes: int = 30
@@ -47,7 +49,7 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-3-5-haiku-latest"
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(".env", ".env.local", "../.env.local"), extra="ignore")
 
     @model_validator(mode="after")
     def validate_production_secrets(self):
@@ -102,15 +104,20 @@ def allowed_cors_origins() -> list[str]:
     return [settings.frontend_url.rstrip("/")]
 
 
-def sqlalchemy_database_url() -> str:
-    """Normalize Render's PostgreSQL URL for the installed psycopg 3 driver."""
+def sqlalchemy_database_url(for_migrations: bool = False) -> str:
+    """Normalize PostgreSQL URLs for psycopg 3; Neon migrations use a direct endpoint."""
     url = settings.database_url.strip()
+    unpooled_url = settings.database_url_unpooled.strip()
+    if for_migrations and unpooled_url:
+        url = unpooled_url
+    elif for_migrations and "-pooler" in (urlsplit(url).hostname or ""):
+        raise ValueError("DATABASE_URL_UNPOOLED is required for Neon migrations")
     if url.startswith("postgres://"):
         url = "postgresql+psycopg://" + url[len("postgres://"):]
     elif url.startswith("postgresql://"):
         url = "postgresql+psycopg://" + url[len("postgresql://"):]
     if settings.environment.lower() == "production" and url.startswith("postgresql+psycopg://"):
         separator = "&" if "?" in url else "?"
-        if "sslmode=" not in url:
+        if "sslmode=" not in url.lower():
             url += f"{separator}sslmode=require"
     return url

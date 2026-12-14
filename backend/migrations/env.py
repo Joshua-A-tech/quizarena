@@ -11,7 +11,8 @@ if config.config_file_name:
 target_metadata = Base.metadata
 
 def run_migrations_offline():
-    context.configure(url=sqlalchemy_database_url(), target_metadata=target_metadata,
+    migration_url = sqlalchemy_database_url(for_migrations=True)
+    context.configure(url=migration_url, target_metadata=target_metadata,
                       literal_binds=True, dialect_opts={"paramstyle": "named"},
                       compare_type=True)
     with context.begin_transaction():
@@ -19,7 +20,7 @@ def run_migrations_offline():
 
 def run_migrations_online():
     connectable = engine_from_config(
-        {"sqlalchemy.url": sqlalchemy_database_url()},
+        {"sqlalchemy.url": sqlalchemy_database_url(for_migrations=True)},
         prefix="sqlalchemy.", poolclass=pool.NullPool
     )
     with connectable.connect() as connection:

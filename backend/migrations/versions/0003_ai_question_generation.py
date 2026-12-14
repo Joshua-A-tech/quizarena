@@ -14,8 +14,39 @@ AI_TENANT_TABLES = [
 ]
 
 
+def _enable_tenant_rls(bind):
+    if bind.dialect.name != "postgresql":
+        return
+    for table in AI_TENANT_TABLES:
+        op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+        op.execute(f"DROP POLICY IF EXISTS tenant_isolation_{table} ON {table}")
+        op.execute(
+            f"""
+            CREATE POLICY tenant_isolation_{table} ON {table}
+            USING (
+                current_setting('app.bypass_rls', true) = 'on'
+                OR organization_id = NULLIF(current_setting('app.current_organization_id', true), '')
+            )
+            WITH CHECK (
+                current_setting('app.bypass_rls', true) = 'on'
+                OR organization_id = NULLIF(current_setting('app.current_organization_id', true), '')
+            )
+            """
+        )
+
+
 def upgrade():
     bind = op.get_bind()
+    existing_tables = {
+        table for table in AI_TENANT_TABLES if sa.inspect(bind).has_table(table)
+    }
+    if existing_tables:
+        if existing_tables != set(AI_TENANT_TABLES):
+            raise RuntimeError("AI generation tables are only partially present; refusing an unsafe migration")
+        # Earlier migrations create from current model metadata, which may include these newer tables.
+        _enable_tenant_rls(bind)
+        return
+
     op.create_table(
         "ai_generation_jobs",
         sa.Column("id", sa.String(length=36), primary_key=True),
@@ -96,23 +127,7 @@ def upgrade():
     op.create_index("ix_ai_usage_logs_organization_id", "ai_usage_logs", ["organization_id"])
     op.create_index("ix_ai_usage_logs_job_id", "ai_usage_logs", ["job_id"])
 
-    if bind.dialect.name == "postgresql":
-        for table in AI_TENANT_TABLES:
-            op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
-            op.execute(f"DROP POLICY IF EXISTS tenant_isolation_{table} ON {table}")
-            op.execute(
-                f"""
-                CREATE POLICY tenant_isolation_{table} ON {table}
-                USING (
-                    current_setting('app.bypass_rls', true) = 'on'
-                    OR organization_id = NULLIF(current_setting('app.current_organization_id', true), '')
-                )
-                WITH CHECK (
-                    current_setting('app.bypass_rls', true) = 'on'
-                    OR organization_id = NULLIF(current_setting('app.current_organization_id', true), '')
-                )
-                """
-            )
+    _enable_tenant_rls(bind)
 
 
 def downgrade():
