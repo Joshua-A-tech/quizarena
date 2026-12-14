@@ -1,10 +1,21 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.api.routes import api
+from app.realtime.manager import manager
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await manager.start()
+    try:
+        yield
+    finally:
+        await manager.stop()
 
 app = FastAPI(title=settings.app_name, version="0.1.0",
-              description="Platform-owned multi-tenant live trivia platform")
+              description="Platform-owned multi-tenant live trivia platform",
+              lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_url, "http://localhost:5173"],

@@ -1,8 +1,9 @@
 import secrets
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Header, WebSocket, WebSocketDisconnect
 from sqlalchemy.orm import Session
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from app.core.dependencies import get_db, current_user, current_platform_user, organization_membership
 from app.core.security import hash_password, verify_password, create_access_token, new_participant_token, hash_token, decode_token
 from app.models import *
@@ -129,8 +130,14 @@ def attach_question(organization_id: str, competition_id: str, data: AttachQuest
     comp = db.query(Competition).filter_by(id=competition_id, organization_id=organization_id).first()
     q = db.query(Question).filter_by(id=data.question_id, organization_id=organization_id).first()
     if not comp or not q: raise HTTPException(404, "Competition or question not found in this organization")
+    existing_sequences = [
+        row.sequence for row in db.query(CompetitionQuestion.sequence).filter_by(
+            competition_id=comp.id, organization_id=organization_id
+        ).all()
+    ]
+    next_sequence = max(existing_sequences, default=0) + 1
     link = CompetitionQuestion(organization_id=organization_id, competition_id=comp.id, question_id=q.id,
-                               sequence=data.sequence, time_limit_seconds=data.time_limit_seconds)
+                               sequence=next_sequence, time_limit_seconds=data.time_limit_seconds)
     db.add(link)
     try: db.commit()
     except Exception:
@@ -141,7 +148,17 @@ def attach_question(organization_id: str, competition_id: str, data: AttachQuest
 def public_competition(competition_code: str, db: Session = Depends(get_db)):
     comp = db.query(Competition).filter_by(competition_code=competition_code.upper(), status="published").first()
     if not comp: raise HTTPException(404, "Competition not found or unavailable")
-    return {"title": comp.title, "code": comp.competition_code, "status": comp.status}
+    session = db.query(CompetitionSession).filter_by(competition_id=comp.id).order_by(
+        CompetitionSession.started_at.desc().nullslast(),
+        CompetitionSession.id.desc()
+    ).first()
+    return {
+        "title": comp.title,
+        "code": comp.competition_code,
+        "status": comp.status,
+        "session_id": session.id if session else None,
+        "session_status": session.status if session else None,
+    }
 
 @participants.post("/{competition_code}/register", status_code=201)
 def register_participant(competition_code: str, data: ParticipantRegister, db: Session = Depends(get_db)):
@@ -155,14 +172,34 @@ def register_participant(competition_code: str, data: ParticipantRegister, db: S
     raw_token = new_participant_token()
     participant = Participant(organization_id=comp.organization_id, competition_id=comp.id,
                               display_name=data.display_name.strip(), token_hash=hash_token(raw_token))
-    db.add(participant); db.commit(); db.refresh(participant)
-    return {"participant_id": participant.id, "display_name": participant.display_name, "participant_token": raw_token}
+    db.add(participant); db.flush()
+    session = db.query(CompetitionSession).filter_by(competition_id=comp.id).order_by(
+        CompetitionSession.started_at.desc().nullslast(),
+        CompetitionSession.id.desc()
+    ).first()
+    db.commit(); db.refresh(participant)
+    return {
+        "participant_id": participant.id,
+        "display_name": participant.display_name,
+        "participant_token": raw_token,
+        "session_id": session.id if session else None,
+        "session_status": session.status if session else None,
+    }
 
 def participant_from_token(token: str, db: Session):
     hashed = hash_token(token)
     participant = db.query(Participant).filter_by(token_hash=hashed).first()
     if not participant: raise HTTPException(401, "Invalid participant token")
     return participant
+
+def participant_token(
+    participant_token: str | None = None,
+    x_participant_token: str | None = Header(default=None, alias="X-Participant-Token"),
+):
+    token = x_participant_token or participant_token
+    if not token:
+        raise HTTPException(401, "Participant authentication required")
+    return token
 
 @sessions.post("/{session_id}/start")
 def start_session(session_id: str, db: Session = Depends(get_db), user=Depends(current_user)):
@@ -203,7 +240,8 @@ def current_question(session_id: str, db: Session = Depends(get_db)):
             "deadline": session.question_deadline}
 
 @sessions.post("/{session_id}/answer")
-async def submit_answer(session_id: str, data: AnswerSubmit, participant_token: str,
+async def submit_answer(session_id: str, data: AnswerSubmit,
+                        participant_token: str = Depends(participant_token),
                         db: Session = Depends(get_db)):
     participant = participant_from_token(participant_token, db)
     session = db.get(CompetitionSession, session_id)
@@ -239,7 +277,12 @@ async def submit_answer(session_id: str, data: AnswerSubmit, participant_token: 
     prior.current_streak = score["streak_after"]
     prior.longest_streak = max(prior.longest_streak, prior.current_streak)
     prior.total_response_time_ms += elapsed_ms if option.is_correct else 0
-    db.add(answer); db.commit()
+    db.add(answer)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Answer already submitted")
     return {"accepted": True, "message": "Answer received. Correctness and points are revealed when the question closes."}
 
 @sessions.post("/{session_id}/advance")
@@ -342,7 +385,19 @@ def leaderboard(session_id: str, db: Session = Depends(get_db)):
             for i, (score, name) in enumerate(rows)]
 
 @api.websocket("/ws/v1/sessions/{session_id}")
-async def session_socket(websocket: WebSocket, session_id: str):
+async def session_socket(websocket: WebSocket, session_id: str, participant_token: str | None = None):
+    db = next(get_db())
+    try:
+        if not participant_token:
+            await websocket.close(code=4401)
+            return
+        participant = participant_from_token(participant_token, db)
+        session = db.get(CompetitionSession, session_id)
+        if not session or participant.competition_id != session.competition_id:
+            await websocket.close(code=4403)
+            return
+    finally:
+        db.close()
     await manager.connect(session_id, websocket)
     try:
         await websocket.send_json({"type": "connected", "session_id": session_id})
