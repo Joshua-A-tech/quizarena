@@ -7,6 +7,7 @@ from redis import Redis as SyncRedis
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from app.core.config import settings
+from app.core.observability import logger, metrics
 
 
 class RateLimiter:
@@ -28,8 +29,8 @@ class RateLimiter:
                 client = Redis.from_url(
                     settings.redis_url,
                     decode_responses=True,
-                    socket_connect_timeout=0.2,
-                    socket_timeout=0.2,
+                    socket_connect_timeout=3.0,
+                    socket_timeout=2.0,
                 )
                 self._redis_by_loop[loop_id] = client
             except Exception:
@@ -65,7 +66,9 @@ class RateLimiter:
                 return
             except HTTPException:
                 raise
-            except (RedisError, OSError, RuntimeError):
+            except (RedisError, OSError, RuntimeError) as exc:
+                metrics.inc("rate_limit_redis_errors")
+                logger.warning("Redis-backed rate limiting failed: %s", type(exc).__name__)
                 if settings.environment.lower() == "production":
                     raise HTTPException(503, "Rate limiting service is unavailable")
 
