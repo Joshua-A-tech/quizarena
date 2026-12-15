@@ -122,8 +122,10 @@ def list_members(organization_id: str, db: Session = Depends(get_db), user=Depen
 
 @organizations.post("/{organization_id}/members", status_code=201)
 def invite_member(organization_id: str, data: MemberInvite, db: Session = Depends(get_db), user=Depends(current_user)):
-    organization_membership(organization_id, user, db, {"owner", "admin"})
+    membership = organization_membership(organization_id, user, db, {"owner", "admin"})
     _require_active_org(db, organization_id)
+    if data.role == "owner" and membership.role != "owner":
+        raise HTTPException(403, "Only organization owners can assign the owner role")
     target = db.query(User).filter(func.lower(User.email) == data.email.lower()).first()
     if not target:
         if not data.full_name or not data.password:
@@ -185,11 +187,13 @@ def update_member(
     db: Session = Depends(get_db),
     user=Depends(current_user),
 ):
-    organization_membership(organization_id, user, db, {"owner", "admin"})
+    membership = organization_membership(organization_id, user, db, {"owner", "admin"})
     _require_active_org(db, organization_id)
     target = db.query(Membership).filter_by(id=membership_id, organization_id=organization_id).first()
     if not target:
         raise HTTPException(404, "Membership not found")
+    if (data.role == "owner" or target.role == "owner") and membership.role != "owner":
+        raise HTTPException(403, "Only organization owners can manage owner roles")
 
     if target.role == "owner" and target.is_active:
         demoting = data.role is not None and data.role != "owner"
@@ -222,11 +226,13 @@ def remove_member(
     db: Session = Depends(get_db),
     user=Depends(current_user),
 ):
-    organization_membership(organization_id, user, db, {"owner", "admin"})
+    membership = organization_membership(organization_id, user, db, {"owner", "admin"})
     _require_active_org(db, organization_id)
     target = db.query(Membership).filter_by(id=membership_id, organization_id=organization_id).first()
     if not target:
         raise HTTPException(404, "Membership not found")
+    if target.role == "owner" and membership.role != "owner":
+        raise HTTPException(403, "Only organization owners can remove owners")
     if target.role == "owner" and target.is_active and _active_owner_count(db, organization_id) <= 1:
         raise HTTPException(409, "Cannot remove the last active owner")
     target.is_active = False

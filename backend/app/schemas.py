@@ -1,4 +1,5 @@
-from pydantic import BaseModel, EmailStr, Field
+import re
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Literal, Optional
 
 
@@ -8,7 +9,16 @@ class OrganizationCreate(BaseModel):
     contact_email: EmailStr
     owner_name: str = Field(min_length=2, max_length=160)
     owner_email: EmailStr
-    password: str = Field(min_length=10, max_length=128)
+    password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def strong_password(cls, value: str) -> str:
+        classes = sum((bool(re.search(r"[a-z]", value)), bool(re.search(r"[A-Z]", value)),
+                       bool(re.search(r"[0-9]", value)), bool(re.search(r"[^A-Za-z0-9]", value))))
+        if classes < 3:
+            raise ValueError("Password must contain at least 3 of: lowercase, uppercase, number, symbol")
+        return value
 
 
 class Login(BaseModel):
@@ -26,13 +36,22 @@ class PasswordResetRequest(BaseModel):
 
 class PasswordResetConfirm(BaseModel):
     token: str = Field(min_length=16)
-    new_password: str = Field(min_length=10, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def strong_password(cls, value: str) -> str:
+        classes = sum((bool(re.search(r"[a-z]", value)), bool(re.search(r"[A-Z]", value)),
+                       bool(re.search(r"[0-9]", value)), bool(re.search(r"[^A-Za-z0-9]", value))))
+        if classes < 3:
+            raise ValueError("Password must contain at least 3 of: lowercase, uppercase, number, symbol")
+        return value
 
 
 class MemberInvite(BaseModel):
     email: EmailStr
     full_name: Optional[str] = Field(default=None, min_length=2, max_length=160)
-    password: Optional[str] = Field(default=None, min_length=10, max_length=128)
+    password: Optional[str] = Field(default=None, min_length=12, max_length=128)
     role: Literal["owner", "admin", "editor", "viewer"] = "editor"
 
 
@@ -68,7 +87,7 @@ class QuestionOptionIn(BaseModel):
 
 
 class QuestionCreate(BaseModel):
-    text: str = Field(min_length=5)
+    text: str = Field(min_length=5, max_length=1000)
     category: str = "General"
     difficulty: Literal["easy", "medium", "hard"] = "medium"
     explanation: Optional[str] = None
@@ -76,7 +95,7 @@ class QuestionCreate(BaseModel):
 
 
 class QuestionUpdate(BaseModel):
-    text: Optional[str] = Field(default=None, min_length=5)
+    text: Optional[str] = Field(default=None, min_length=5, max_length=1000)
     category: Optional[str] = None
     difficulty: Optional[Literal["easy", "medium", "hard"]] = None
     explanation: Optional[str] = None

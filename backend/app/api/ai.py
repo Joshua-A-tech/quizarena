@@ -246,7 +246,7 @@ async def create_generation_job(
         if maybe_file is not None and hasattr(maybe_file, "read"):
             uploaded_file = maybe_file
         raw_source_text = str(form.get("source_text") or form.get("content") or "").strip() or None
-        source_name = str(form.get("source_name") or "Pasted text")
+        source_name = str(form.get("source_name") or "Pasted text")[:300]
         raw_config = {
             "question_count": form.get("question_count") or 10,
             "topic": str(form.get("topic") or "General"),
@@ -267,7 +267,7 @@ async def create_generation_job(
         body_org_id = body.get("organization_id")
         org_id = _resolve_organization_id(db, user, body_org_id or organization_id, x_organization_id, roles=EDITOR_ROLES)
         raw_source_text = body.get("source_text") or body.get("content")
-        source_name = str(body.get("source_name") or "Pasted text")
+        source_name = str(body.get("source_name") or "Pasted text")[:300]
         raw_config = {
             "question_count": body.get("question_count", 10),
             "topic": body.get("topic", "General"),

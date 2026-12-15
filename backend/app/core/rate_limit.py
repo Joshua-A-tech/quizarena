@@ -19,6 +19,14 @@ class RateLimiter:
         self._redis_by_loop: dict[int, Redis] = {}
 
     def _get_redis(self) -> Redis | None:
+        if settings.environment.lower() != "production":
+            try:
+                from urllib.parse import urlsplit
+                hostname = (urlsplit(settings.redis_url).hostname or "").lower()
+            except Exception:
+                hostname = ""
+            if hostname in {"localhost", "127.0.0.1", "::1"}:
+                return None
         try:
             loop_id = id(asyncio.get_running_loop())
         except RuntimeError:

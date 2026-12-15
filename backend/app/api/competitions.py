@@ -68,7 +68,7 @@ def create_competition(
     org = db.get(Organization, organization_id)
     if not org or org.status != "active":
         raise HTTPException(403, "Organization is not active")
-    code = secrets.token_hex(3).upper()
+    code = secrets.token_hex(6).upper()
     scoring = data.scoring_config.model_dump() if data.scoring_config else {
         "base": 10, "speed_max": 5, "streak_step": 2, "streak_cap": 10
     }

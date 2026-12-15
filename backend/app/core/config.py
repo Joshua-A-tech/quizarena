@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     ai_chunk_size_chars: int = 12000
     ai_chunk_overlap_chars: int = 500
     ai_max_concurrent_jobs_per_org: int = 3
+    ai_daily_question_limit_per_org: int = 1000
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"

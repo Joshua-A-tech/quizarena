@@ -1,6 +1,7 @@
 import asyncio
 import json
 import uuid
+from urllib.parse import urlsplit
 from collections import defaultdict
 from fastapi import WebSocket
 from redis.asyncio import Redis
@@ -22,6 +23,11 @@ class ConnectionManager:
         return Redis.from_url(settings.redis_url, decode_responses=True)
 
     async def start(self):
+        if settings.environment.lower() != "production":
+            hostname = (urlsplit(settings.redis_url).hostname or "").lower()
+            if hostname in {"localhost", "127.0.0.1", "::1"}:
+                self.redis = None
+                return
         if self.redis is None:
             self.redis = self._new_redis()
         if settings.environment.lower() == "production":

@@ -25,6 +25,7 @@ from app.models import (
     CompetitionQuestion,
     CompetitionSession,
     Membership,
+    Organization,
     Participant,
     ParticipantAnswer,
     ParticipantScore,
@@ -112,6 +113,9 @@ def public_competition(competition_code: str, db: Session = Depends(get_db)):
     ).first()
     if not comp:
         raise HTTPException(404, "Competition not found or unavailable")
+    organization = db.get(Organization, comp.organization_id)
+    if not organization or organization.status != "active":
+        raise HTTPException(404, "Competition not found or unavailable")
     session = (
         db.query(CompetitionSession)
         .filter_by(competition_id=comp.id)
@@ -138,6 +142,9 @@ def register_participant(competition_code: str, data: ParticipantRegister, db: S
         competition_code=competition_code.upper(), status="published", is_archived=False
     ).first()
     if not comp:
+        raise HTTPException(404, "Competition not found or unavailable")
+    organization = db.get(Organization, comp.organization_id)
+    if not organization or organization.status != "active":
         raise HTTPException(404, "Competition not found or unavailable")
     clean_name = data.display_name.strip()
     if len(clean_name) < 2:
@@ -633,7 +640,9 @@ def issue_ws_ticket(
         participant = participant_from_token(p_token, db)
         if participant.competition_id != session.competition_id:
             raise HTTPException(403, "Participant does not belong to this session")
-        ticket = create_ws_ticket(session.id, "participant", participant.id, participant.display_name)
+        ticket = create_ws_ticket(
+            session.id, session.organization_id, "participant", participant.id, participant.display_name
+        )
     elif role == "host":
         if not user_payload or user_payload.get("type") != "admin":
             raise HTTPException(401, "Host authentication required")
@@ -641,13 +650,13 @@ def issue_ws_ticket(
         if not user or not user.is_active:
             raise HTTPException(401, "Invalid user")
         organization_membership(session.organization_id, user, db)
-        ticket = create_ws_ticket(session.id, "host", user.id, user.full_name)
+        ticket = create_ws_ticket(session.id, session.organization_id, "host", user.id, user.full_name)
     else:
         # Spectator access is allowed for published competitions.
         comp = db.get(Competition, session.competition_id)
         if not comp or comp.status != "published":
             raise HTTPException(403, "Session is not open to spectators")
-        ticket = create_ws_ticket(session.id, "spectator", "spectator", "Spectator")
+        ticket = create_ws_ticket(session.id, session.organization_id, "spectator", "spectator", "Spectator")
 
     return {"ticket": ticket, "expires_in": settings.ws_ticket_expire_seconds}
 
@@ -664,23 +673,35 @@ async def handle_session_socket(
     current_seq = 0
     replay: list[dict] = []
     try:
-        session = db.get(CompetitionSession, session_id)
         if ticket:
             try:
                 payload = decode_token(ticket)
             except Exception:
                 await websocket.close(code=4401)
                 return
-            if payload.get("type") != "ws_ticket" or payload.get("session_id") != session_id or not session:
+            if (
+                payload.get("iss") != "quizarena"
+                or payload.get("aud") != "ws_ticket"
+                or payload.get("type") != "ws_ticket"
+                or payload.get("session_id") != session_id
+                or not payload.get("organization_id")
+            ):
                 await websocket.close(code=4403)
                 return
             actor_type = payload.get("actor_type", "participant")
+            set_tenant_context(db, payload["organization_id"])
+            session = db.get(CompetitionSession, session_id)
+            if not session or session.organization_id != payload["organization_id"]:
+                await websocket.close(code=4403)
+                return
         elif participant_token:
             try:
                 participant = participant_from_token(participant_token, db)
             except HTTPException:
                 await websocket.close(code=4401)
                 return
+            set_tenant_context(db, participant.organization_id)
+            session = db.get(CompetitionSession, session_id)
             if not session or participant.competition_id != session.competition_id:
                 await websocket.close(code=4403)
                 return

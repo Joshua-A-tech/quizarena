@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.db.session import SessionLocal
 from app.db.tenant import set_tenant_context
 from app.core.security import decode_token
-from app.models import User, Membership, PlatformUser
+from app.models import User, Membership, Organization, PlatformUser
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -24,6 +24,8 @@ def token_payload(credentials: HTTPAuthorizationCredentials = Depends(bearer)):
         payload = decode_token(credentials.credentials)
     except Exception:
         raise HTTPException(401, "Invalid or expired token")
+    if payload.get("iss") != "quizarena" or payload.get("aud") != payload.get("type"):
+        raise HTTPException(401, "Invalid token audience")
     return payload
 
 
@@ -56,6 +58,9 @@ def current_platform_user(payload=Depends(token_payload), db: Session = Depends(
 
 def organization_membership(organization_id: str, user: User, db: Session, roles=None):
     set_tenant_context(db, organization_id)
+    organization = db.get(Organization, organization_id)
+    if not organization or organization.status != "active":
+        raise HTTPException(403, "Organization is not active")
     membership = db.query(Membership).filter_by(
         organization_id=organization_id, user_id=user.id, is_active=True
     ).first()

@@ -142,7 +142,7 @@ def request_password_reset(data: PasswordResetRequest, db: Session = Depends(get
     return response
 
 
-@auth.post("/password-reset/confirm")
+@auth.post("/password-reset/confirm", dependencies=[Depends(rate_limit("auth_reset_confirm", settings.rate_limit_register_per_minute))])
 def confirm_password_reset(data: PasswordResetConfirm, db: Session = Depends(get_db)):
     now = datetime.now(timezone.utc)
     reset = db.query(PasswordResetToken).filter_by(token_hash=hash_token(data.token)).first()

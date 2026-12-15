@@ -1,6 +1,6 @@
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -64,6 +64,18 @@ async def run_generation_job(
     )
     if active_jobs >= settings.ai_max_concurrent_jobs_per_org:
         raise HTTPException(429, "Too many concurrent AI generation jobs for this organization")
+
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    requested_last_day = (
+        db.query(func.coalesce(func.sum(AIUsageLog.requested_questions), 0))
+        .filter(
+            AIUsageLog.organization_id == organization_id,
+            AIUsageLog.created_at >= since,
+        )
+        .scalar()
+    )
+    if int(requested_last_day or 0) + config.question_count > settings.ai_daily_question_limit_per_org:
+        raise HTTPException(429, "Daily AI question-generation quota exceeded for this organization")
 
     try:
         provider = get_provider(config.provider)

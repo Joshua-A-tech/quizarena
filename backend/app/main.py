@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from app.api.routes import api
@@ -9,6 +10,18 @@ from app.core.config import allowed_cors_origins, settings
 from app.core.observability import RequestObservabilityMiddleware, metrics
 from app.db.session import SessionLocal, engine
 from app.realtime.manager import manager
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if settings.environment.lower() == "production":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+            response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        return response
 
 
 @asynccontextmanager
@@ -26,14 +39,18 @@ app = FastAPI(
     version="0.2.0",
     description="Platform-owned multi-tenant live trivia platform",
     lifespan=lifespan,
+    docs_url=None if settings.environment.lower() == "production" else "/docs",
+    redoc_url=None if settings.environment.lower() == "production" else "/redoc",
+    openapi_url=None if settings.environment.lower() == "production" else "/openapi.json",
 )
 app.add_middleware(RequestObservabilityMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_cors_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Organization-ID", "X-Participant-Token", "X-Request-ID"],
 )
 app.include_router(api, prefix="/api/v1")
 
@@ -86,4 +103,6 @@ async def readiness():
 
 @app.get("/metrics")
 def get_metrics():
+    if settings.environment.lower() == "production":
+        raise HTTPException(404, "Not found")
     return metrics.snapshot()

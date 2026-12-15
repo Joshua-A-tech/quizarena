@@ -32,21 +32,32 @@ def create_access_token(subject: str, token_type: str = "admin", expires_minutes
     payload = {
         "sub": subject,
         "type": token_type,
+        "iss": "quizarena",
+        "aud": token_type,
         "iat": now,
         "exp": now + timedelta(minutes=ttl),
     }
     return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
 
 
-def create_ws_ticket(session_id: str, actor_type: str, actor_id: str, display_name: str | None = None) -> str:
+def create_ws_ticket(
+    session_id: str,
+    organization_id: str,
+    actor_type: str,
+    actor_id: str,
+    display_name: str | None = None,
+) -> str:
     """Issue a short-lived signed WebSocket ticket scoped to a single session and actor."""
     now = datetime.now(timezone.utc)
     payload = {
         "sub": actor_id,
         "type": "ws_ticket",
         "session_id": session_id,
+        "organization_id": organization_id,
         "actor_type": actor_type,
         "display_name": display_name,
+        "iss": "quizarena",
+        "aud": "ws_ticket",
         "jti": secrets.token_hex(12),
         "iat": now,
         "exp": now + timedelta(seconds=settings.ws_ticket_expire_seconds),
@@ -55,7 +66,13 @@ def create_ws_ticket(session_id: str, actor_type: str, actor_id: str, display_na
 
 
 def decode_token(token: str) -> dict:
-    return jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
+    return jwt.decode(
+        token,
+        settings.secret_key,
+        algorithms=[ALGORITHM],
+        issuer="quizarena",
+        options={"verify_aud": False},
+    )
 
 
 def new_participant_token() -> str:

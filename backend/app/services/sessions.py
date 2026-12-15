@@ -103,6 +103,10 @@ def question_released_payload(session: CompetitionSession, snap: SessionQuestion
 
 def advance_session_state(db: Session, session: CompetitionSession, force: bool = False) -> tuple[dict, list[dict]]:
     """Close current question, reveal answer, and release next question or complete session."""
+    if db.get_bind().dialect.name == "postgresql":
+        locked = db.query(CompetitionSession).filter_by(id=session.id).with_for_update().first()
+        if locked:
+            session = locked
     if session.status != "live" or not session.current_question_id:
         raise HTTPException(409, "There is no active question")
 
