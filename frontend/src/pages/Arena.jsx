@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { CheckCircle2, Clock, Eye, Radio, Trophy, XCircle } from 'lucide-react'
+import { CheckCircle2, Clock, Eye, Radio, Trophy, Users, Wifi, WifiOff, XCircle } from 'lucide-react'
 import api, { wsUrlForSession } from '../api'
 import {
   Alert,
-  Badge,
   Button,
   Card,
   CardBody,
   CardHeader,
-  DataTable,
   PageTitle,
   Shell,
   errorText,
@@ -20,6 +18,7 @@ export default function Arena() {
   const { sessionId } = useParams()
   const [searchParams] = useSearchParams()
   const isSpectator = searchParams.get('spectator') === '1'
+  const competitionTitle = searchParams.get('title') || 'QuizArena'
   const token = localStorage.getItem('qa_participant_token')
   const hasAdminToken = Boolean(localStorage.getItem('qa_token'))
 
@@ -32,21 +31,29 @@ export default function Arena() {
   const [finalResults, setFinalResults] = useState([])
   const [status, setStatus] = useState('waiting')
   const [secondsLeft, setSecondsLeft] = useState(null)
+  const [participantCount, setParticipantCount] = useState(0)
+  const [totalQuestions, setTotalQuestions] = useState(0)
+  const [connected, setConnected] = useState(false)
+  const [lastReveal, setLastReveal] = useState(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const seqRef = useRef(0)
   const clockOffsetRef = useRef(0)
+  const questionRef = useRef(null)
 
   const syncQuestionState = async () => {
     try {
       const stateRes = await api.get(`/sessions/${sessionId}/state`)
       const st = stateRes.data
       setStatus(st.status)
+      setParticipantCount(st.participant_count || 0)
+      setTotalQuestions(st.total_questions || 0)
       if (st.server_time) {
         clockOffsetRef.current = new Date(st.server_time).getTime() - Date.now()
       }
       if (st.status === 'completed') {
         setQuestion(null)
+        questionRef.current = null
         const res = await api.get(`/sessions/${sessionId}/results`)
         setFinalResults(res.data.results || [])
         return
@@ -55,12 +62,14 @@ export default function Arena() {
         const headers = token ? { 'X-Participant-Token': token } : {}
         const qRes = await api.get(`/sessions/${sessionId}/question`, { headers })
         setQuestion(qRes.data)
+        questionRef.current = qRes.data
         setReveal(null)
         if (qRes.data.server_time) {
           clockOffsetRef.current = new Date(qRes.data.server_time).getTime() - Date.now()
         }
       } else if (st.status !== 'live') {
         setQuestion(null)
+        questionRef.current = null
       }
     } catch (err) {
       if (err.response?.status === 404) {
@@ -89,6 +98,9 @@ export default function Arena() {
       const byQ = {}
       for (const item of r.data) byQ[item.question_id] = item
       setMyAnswers(byQ)
+      if (questionRef.current && byQ[questionRef.current.question_id]) {
+        setSubmittedForQuestion(questionRef.current.question_id)
+      }
     } catch {
       // Ignore
     }
@@ -102,6 +114,15 @@ export default function Arena() {
     let ws = null
     let closed = false
     let reconnectTimer = null
+    const statsTimer = setInterval(async () => {
+      try {
+        const res = await api.get(`/sessions/${sessionId}/state`)
+        setParticipantCount(res.data.participant_count || 0)
+        setTotalQuestions(res.data.total_questions || 0)
+      } catch {
+        // Keep the last known counts during transient network errors.
+      }
+    }, 15000)
 
     const connect = async () => {
       try {
@@ -115,6 +136,7 @@ export default function Arena() {
             since_seq: seqRef.current,
           })
         )
+        ws.onopen = () => setConnected(true)
         ws.onmessage = async (e) => {
           const event = JSON.parse(e.data)
           if (typeof event.seq === 'number') seqRef.current = Math.max(seqRef.current, event.seq)
@@ -123,10 +145,7 @@ export default function Arena() {
           if (event.type === 'question.released') {
             setStatus('live')
             setReveal(null)
-            setSelected('')
-            setMessage('')
-            setError('')
-            setQuestion({
+            questionRef.current = {
               question_id: event.question_id,
               sequence: event.sequence,
               text: event.text,
@@ -135,12 +154,19 @@ export default function Arena() {
               options: event.options,
               deadline: event.deadline,
               server_time: event.server_time,
-            })
+            }
+            setSelected('')
+            setMessage('')
+            setError('')
+            setSubmittedForQuestion('')
+            setQuestion(questionRef.current)
+            loadMyAnswers()
             if (event.server_time) {
               clockOffsetRef.current = new Date(event.server_time).getTime() - Date.now()
             }
           } else if (event.type === 'answer.revealed') {
             setReveal(event)
+            setLastReveal({ event, question: questionRef.current })
             loadLeaderboard()
             loadMyAnswers()
           } else if (event.type === 'session.paused') {
@@ -148,11 +174,17 @@ export default function Arena() {
           } else if (event.type === 'session.resumed') {
             setStatus('live')
             if (event.deadline) {
-              setQuestion((prev) => (prev ? { ...prev, deadline: event.deadline } : prev))
+              setQuestion((prev) => {
+                if (!prev) return prev
+                const updated = { ...prev, deadline: event.deadline }
+                questionRef.current = updated
+                return updated
+              })
             }
           } else if (event.type === 'competition.completed') {
             setStatus('completed')
             setQuestion(null)
+            questionRef.current = null
             loadLeaderboard()
             try {
               const res = await api.get(`/sessions/${sessionId}/results`)
@@ -163,11 +195,13 @@ export default function Arena() {
           }
         }
         ws.onclose = () => {
+          setConnected(false)
           if (!closed) {
             reconnectTimer = setTimeout(connect, 2000)
           }
         }
       } catch {
+        setConnected(false)
         if (!closed) {
           reconnectTimer = setTimeout(connect, 3000)
         }
@@ -178,6 +212,7 @@ export default function Arena() {
     return () => {
       closed = true
       clearTimeout(reconnectTimer)
+      clearInterval(statsTimer)
       ws?.close()
     }
   }, [sessionId, isSpectator, token])
@@ -220,179 +255,243 @@ export default function Arena() {
 
   const currentAnswerResult = question && reveal ? myAnswers[question.question_id] : null
   const canPlay = !isSpectator && Boolean(token)
+  const answerClosed =
+    status !== 'live' ||
+    secondsLeft === 0 ||
+    submittedForQuestion === question?.question_id ||
+    Boolean(reveal)
+  const timerState =
+    secondsLeft === null ? '' : secondsLeft <= 5 ? 'critical' : secondsLeft <= 10 ? 'warning' : 'normal'
 
-  const statusBadgeVariant =
-    status === 'live' ? 'success' : status === 'paused' ? 'warning' : status === 'completed' ? 'navy' : 'neutral'
+  const renderLeaderboard = (rows, final = false) => (
+    <ol className="arena-leaderboard" aria-label={final ? 'Final results' : 'Live leaderboard'}>
+      {rows.map((row) => (
+        <li
+          key={`${row.rank}-${row.display_name}`}
+          className={`arena-leaderboard-row ${final ? 'is-final' : ''} ${row.rank <= 3 ? `rank-${row.rank}` : ''}`}
+        >
+          <span className="arena-rank">{row.rank <= 3 ? <Trophy size={17} /> : `#${row.rank}`}</span>
+          <span className="arena-player-name">{row.display_name}</span>
+          <span className="arena-player-stat">{row.correct_answers} correct</span>
+          <span className="arena-player-stat arena-streak-stat">
+            {final ? row.longest_streak : row.current_streak} streak
+          </span>
+          <strong className="arena-player-score">{row.points} pts</strong>
+        </li>
+      ))}
+    </ol>
+  )
 
   return (
     <Shell>
-      <div className="mx-auto max-w-3xl">
+      <div className="arena-page mx-auto max-w-5xl">
         <PageTitle
           title={isSpectator ? 'Live Arena (Spectator)' : 'Live Arena'}
           subtitle={`Session ID: ${sessionId}`}
-          action={
-            <>
-              {secondsLeft !== null && status === 'live' && (
-                <Badge variant={secondsLeft <= 5 ? 'danger' : 'navy'} className="!px-3 !py-1 !text-xs">
-                  <Clock size={13} /> {secondsLeft}s remaining
-                </Badge>
-              )}
-              <Badge variant={statusBadgeVariant} className="!px-3 !py-1 uppercase">
-                {status}
-              </Badge>
-            </>
-          }
         />
 
         {!canPlay && status !== 'completed' && (
-          <Card className="mb-5">
+          <Card className="arena-spectator-banner mb-5">
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm text-[#686868]">
               <span className="flex items-center gap-2">
                 <Eye size={16} className="text-[#477C76]" />
-                Spectator view — questions, reveals, and leaderboard updates stream automatically.
+                {isSpectator
+                  ? 'Spectator view — follow the live question, reveal, and leaderboard.'
+                  : 'Read-only view — join the competition to submit answers.'}
               </span>
-              <Link to="/join" className={secondaryButtonClass}>
-                Join as player
-              </Link>
+              {!isSpectator && (
+                <Link to="/join" className={secondaryButtonClass}>
+                  Join as player
+                </Link>
+              )}
             </div>
           </Card>
         )}
 
+        <section className="arena-game-header" aria-label="Competition status">
+          <div className="arena-game-title">
+            <span className="arena-live-indicator" />
+            <div>
+              <p className="arena-eyebrow">{isSpectator ? 'SPECTATOR MODE' : 'LIVE COMPETITION'}</p>
+              <h2>{competitionTitle}</h2>
+            </div>
+          </div>
+          <div className="arena-header-stats">
+            <div className="arena-header-stat">
+              <span className="arena-eyebrow">QUESTION</span>
+              <strong>
+                {question?.sequence || 0}<span className="arena-stat-divider">/</span>{totalQuestions || '—'}
+              </strong>
+            </div>
+            <div className="arena-header-stat">
+              <span className="arena-eyebrow">PLAYERS</span>
+              <strong><Users size={16} aria-hidden="true" />{participantCount}</strong>
+            </div>
+            <div className={`arena-timer ${timerState}`} aria-live="polite">
+              <Clock size={19} />
+              <div>
+                <span className="arena-eyebrow">TIME LEFT</span>
+                <strong>{secondsLeft === null ? '--' : `${secondsLeft}s`}</strong>
+              </div>
+            </div>
+            <div className={`arena-connection ${connected ? 'is-connected' : ''}`} title={connected ? 'Connected' : 'Reconnecting'}>
+              {connected ? <Wifi size={16} /> : <WifiOff size={16} />}
+              <span>{connected ? 'Live' : 'Connecting'}</span>
+            </div>
+          </div>
+        </section>
+
+        {totalQuestions > 0 && (
+          <div className="arena-progress-wrap" aria-label={`Question ${question?.sequence || 0} of ${totalQuestions}`}>
+            <div className="arena-progress-label">
+              <span>Game progress</span>
+              <strong>Question {question?.sequence || 0} of {totalQuestions}</strong>
+            </div>
+            <div
+              className="arena-progress-track"
+              role="progressbar"
+              aria-valuenow={question?.sequence || 0}
+              aria-valuemin={0}
+              aria-valuemax={totalQuestions}
+            >
+              <span style={{ width: `${Math.min(100, ((question?.sequence || 0) / totalQuestions) * 100)}%` }} />
+            </div>
+          </div>
+        )}
+
         {status === 'completed' ? (
-          <Card>
+          <Card className="arena-surface">
             <CardHeader
-              title="Final Results"
-              description="Competition completed. Official server-validated standings."
-              action={<Trophy size={20} className="text-[#253B53]" />}
+              title="Final Standings"
+              description="Competition completed — official server-validated results."
+              action={<Trophy size={22} className="text-[#B78335]" />}
             />
             <CardBody>
               {finalResults.length === 0 ? (
                 <p className="text-sm text-[#686868]">No participant scores were recorded for this session.</p>
-              ) : (
-                <DataTable
-                  rows={finalResults}
-                  rowKey={(row) => row.rank}
-                  columns={[
-                    {
-                      key: 'rank',
-                      header: 'Rank',
-                      render: (row) => (
-                        <span className="font-semibold text-[#242424]">
-                          #{row.rank}
-                        </span>
-                      ),
-                    },
-                    {
-                      key: 'name',
-                      header: 'Participant',
-                      render: (row) => <span className="font-medium text-[#242424]">{row.display_name}</span>,
-                    },
-                    {
-                      key: 'correct',
-                      header: 'Correct',
-                      render: (row) => <span className="text-[#686868]">{row.correct_answers}</span>,
-                    },
-                    {
-                      key: 'streak',
-                      header: 'Best Streak',
-                      render: (row) => <span className="text-[#686868]">{row.longest_streak}</span>,
-                    },
-                    {
-                      key: 'points',
-                      header: 'Score',
-                      headerClass: 'text-right',
-                      cellClass: 'text-right',
-                      render: (row) => <strong className="text-[#253B53]">{row.points} pts</strong>,
-                    },
-                  ]}
-                />
-              )}
+              ) : renderLeaderboard(finalResults, true)}
             </CardBody>
           </Card>
         ) : question ? (
-          <Card>
-            <CardBody className="p-6 sm:p-8">
+          <Card className="arena-surface arena-question-surface">
+            <CardBody className="p-4 sm:p-7 lg:p-9">
               <form onSubmit={submit}>
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#686868]">
-                  <span className="font-medium">
-                    {question.category || 'Trivia'} · {question.difficulty || 'medium'}
-                  </span>
-                  {question.sequence && <Badge variant="neutral">Question {question.sequence}</Badge>}
+                <div className="arena-question-meta">
+                  <span className="arena-category">{question.category || 'Trivia'}</span>
+                  <span className="arena-difficulty">{question.difficulty || 'medium'}</span>
+                  {canPlay ? (
+                    <span className="arena-mode-label"><Radio size={14} /> Player</span>
+                  ) : (
+                    <span className="arena-mode-label"><Eye size={14} /> Read only</span>
+                  )}
                 </div>
 
-                <h2 className="text-xl font-semibold leading-snug text-[#242424] sm:text-2xl">{question.text}</h2>
+                <h2 className="arena-question-text">{question.text}</h2>
 
-                <div className="mt-6 grid gap-3 md:grid-cols-2">
-                  {question.options.map((option) => {
+                <fieldset className="arena-options-grid" disabled={!canPlay || answerClosed}>
+                  <legend className="sr-only">Choose one answer</legend>
+                  {question.options.map((option, index) => {
+                    const letter = String.fromCharCode(65 + index)
                     const isCorrectOpt = reveal?.correct_option_id === option.id
                     const isWrongPick = reveal && selected === option.id && !isCorrectOpt
-                    let cardStyle = 'border-[#D9D5CB] bg-white hover:bg-[#FAF9F6]'
-                    if (isCorrectOpt) cardStyle = 'border-[#34785B] bg-[#34785B]/8'
-                    else if (isWrongPick) cardStyle = 'border-[#B94A48] bg-[#B94A48]/8'
-                    else if (selected === option.id) cardStyle = 'border-[#253B53] bg-[#253B53]/5 ring-1 ring-[#253B53]'
+                    const isSelected = selected === option.id
+                    const stateClass = isCorrectOpt
+                      ? 'is-correct'
+                      : isWrongPick
+                      ? 'is-incorrect'
+                      : isSelected
+                      ? 'is-selected'
+                      : ''
+                    const disabled = !canPlay || answerClosed
 
                     return (
                       <label
                         key={option.id}
-                        className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-4 text-sm transition-colors ${cardStyle}`}
+                        className={`arena-option option-${letter.toLowerCase()} ${stateClass} ${disabled ? 'is-disabled' : ''}`}
                       >
-                        <span className="flex items-center gap-3 text-[#242424]">
-                          {canPlay && !reveal && (
-                            <input
-                              type="radio"
-                              name="answer"
-                              value={option.id}
-                              checked={selected === option.id}
-                              disabled={submittedForQuestion === question.question_id || status !== 'live'}
-                              onChange={() => setSelected(option.id)}
-                              className="h-4 w-4 accent-[#253B53]"
-                            />
-                          )}
-                          <span className="font-medium">{option.text}</span>
-                        </span>
-                        {isCorrectOpt && (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#34785B]">
-                            <CheckCircle2 size={16} /> Correct
-                          </span>
-                        )}
-                        {isWrongPick && (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-[#B94A48]">
-                            <XCircle size={16} /> Your pick
-                          </span>
-                        )}
+                        <input
+                          type="radio"
+                          name="answer"
+                          value={option.id}
+                          checked={isSelected}
+                          disabled={disabled}
+                          onChange={() => setSelected(option.id)}
+                        />
+                        <span className="arena-option-letter" aria-hidden="true">{letter}</span>
+                        <span className="arena-option-text">{option.text}</span>
+                        {isCorrectOpt && <span className="arena-option-result"><CheckCircle2 size={18} /> Correct</span>}
+                        {isWrongPick && <span className="arena-option-result"><XCircle size={18} /> Your answer</span>}
+                        {isSelected && !reveal && <CheckCircle2 className="arena-selected-check" size={20} aria-label="Selected" />}
                       </label>
                     )
                   })}
-                </div>
+                </fieldset>
 
                 {reveal && (
-                  <div className="mt-6 rounded-lg border border-[#E7E4DC] bg-[#FAF9F6] p-4 text-sm">
-                    <p className="font-semibold text-[#242424]">Answer revealed</p>
-                    {reveal.explanation && <p className="mt-1 text-[#686868]">{reveal.explanation}</p>}
-                    {currentAnswerResult && (
-                      <p
-                        className={`mt-2 font-medium ${
-                          currentAnswerResult.is_correct ? 'text-[#34785B]' : 'text-[#B94A48]'
-                        }`}
-                      >
-                        {currentAnswerResult.is_correct
-                          ? `Correct — +${currentAnswerResult.points_awarded} points`
-                          : 'Incorrect — +0 points'}
+                  <div className="arena-reveal" role="status" aria-live="polite">
+                    <span className="arena-reveal-icon"><CheckCircle2 size={24} /></span>
+                    <div>
+                      <p className="arena-reveal-title">Correct answer revealed</p>
+                      <p className="arena-reveal-answer">
+                        {question.options.find((option) => option.id === reveal.correct_option_id)?.text}
                       </p>
+                      {reveal.explanation && <p className="arena-reveal-explanation">{reveal.explanation}</p>}
+                    </div>
+                    {currentAnswerResult && (
+                      <strong className={`arena-points-result ${currentAnswerResult.is_correct ? 'is-correct' : 'is-incorrect'}`}>
+                        {currentAnswerResult.is_correct
+                          ? `+${currentAnswerResult.points_awarded} pts`
+                          : '0 pts'}
+                      </strong>
                     )}
+                  </div>
+                )}
+
+                {lastReveal && lastReveal.question?.question_id !== question.question_id && (
+                  <div className="arena-previous-reveal" role="status">
+                    <CheckCircle2 size={18} />
+                    <span>
+                      Previous answer: <strong>
+                        {lastReveal.question?.options?.find(
+                          (option) => option.id === lastReveal.event.correct_option_id
+                        )?.text || 'Correct answer revealed'}
+                      </strong>
+                    </span>
+                    {canPlay && myAnswers[lastReveal.question?.question_id] && (
+                      <strong className={`arena-points-result ${myAnswers[lastReveal.question.question_id].is_correct ? 'is-correct' : 'is-incorrect'}`}>
+                        {myAnswers[lastReveal.question.question_id].is_correct
+                          ? `+${myAnswers[lastReveal.question.question_id].points_awarded} pts`
+                          : '0 pts'}
+                      </strong>
+                    )}
+                  </div>
+                )}
+
+                {canPlay && submittedForQuestion === question.question_id && !reveal && (
+                  <div className="arena-submit-confirmation" role="status">
+                    <CheckCircle2 size={19} />
+                    <span>Answer submitted. Results will appear when the host closes this question.</span>
+                  </div>
+                )}
+                {canPlay && secondsLeft === 0 && !reveal && (
+                  <div className="arena-submit-confirmation is-closed" role="status">
+                    <Clock size={18} />
+                    <span>Time is up — waiting for the official answer reveal.</span>
                   </div>
                 )}
 
                 {canPlay && !reveal && (
                   <Button
                     type="submit"
-                    disabled={!selected || submittedForQuestion === question.question_id || status !== 'live'}
-                    className="mt-6 w-full !h-10"
+                    disabled={!selected || answerClosed}
+                    className="arena-submit-button mt-6 w-full !h-12 !text-base"
                   >
                     {submittedForQuestion === question.question_id
                       ? 'Answer submitted'
                       : status === 'paused'
                       ? 'Session paused'
+                      : secondsLeft === 0
+                      ? 'Question closed'
                       : 'Submit answer'}
                   </Button>
                 )}
@@ -402,7 +501,7 @@ export default function Arena() {
         ) : (
           <Card>
             <CardBody className="py-12 text-center">
-              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-[#E7E4DC] bg-[#F3F1EB] text-[#253B53]">
+              <div className="arena-waiting-icon">
                 <Radio size={18} />
               </div>
               <h2 className="text-base font-semibold text-[#242424]">
@@ -418,38 +517,14 @@ export default function Arena() {
         <Alert error={error} message={message} />
 
         {leaderboard.length > 0 && status !== 'completed' && (
-          <Card className="mt-6">
-            <CardHeader title="Live Leaderboard" />
-            <CardBody className="p-0">
-              <DataTable
-                className="!border-0 !rounded-none"
-                rows={leaderboard}
-                rowKey={(row) => row.rank}
-                columns={[
-                  {
-                    key: 'rank',
-                    header: 'Rank',
-                    render: (row) => <span className="font-semibold text-[#686868]">#{row.rank}</span>,
-                  },
-                  {
-                    key: 'name',
-                    header: 'Participant',
-                    render: (row) => <span className="font-medium text-[#242424]">{row.display_name}</span>,
-                  },
-                  {
-                    key: 'correct',
-                    header: 'Correct',
-                    render: (row) => <span className="text-[#686868]">{row.correct_answers}</span>,
-                  },
-                  {
-                    key: 'points',
-                    header: 'Points',
-                    headerClass: 'text-right',
-                    cellClass: 'text-right',
-                    render: (row) => <strong className="text-[#253B53]">{row.points} pts</strong>,
-                  },
-                ]}
-              />
+          <Card className="arena-surface arena-leaderboard-card mt-6">
+            <CardHeader
+              title="Live Leaderboard"
+              description="Official points from the server"
+              action={<Trophy size={20} className="text-[#B78335]" />}
+            />
+            <CardBody className="p-3 sm:p-5">
+              {renderLeaderboard(leaderboard)}
             </CardBody>
           </Card>
         )}

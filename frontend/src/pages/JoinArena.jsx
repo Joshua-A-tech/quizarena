@@ -47,7 +47,7 @@ export default function JoinArena() {
       localStorage.setItem('qa_participant_token', r.data.participant_token)
       const sessionId = r.data.session_id || competition.session_id
       localStorage.setItem('qa_session_id', sessionId || '')
-      if (sessionId) navigate(`/arena/${sessionId}`)
+      if (sessionId) navigate(`/arena/${sessionId}?title=${encodeURIComponent(competition.title)}`)
       else setError('You are registered. The host has not created a session yet.')
     } catch (err) {
       setError(errorText(err, 'Could not register'))
@@ -61,7 +61,7 @@ export default function JoinArena() {
       setError('No active session exists for this competition yet.')
       return
     }
-    navigate(`/arena/${competition.session_id}?spectator=1`)
+    navigate(`/arena/${competition.session_id}?spectator=1&title=${encodeURIComponent(competition.title)}`)
   }
 
   return (

@@ -1,3 +1,4 @@
+
 # QuizArena Threat Model
 
 ## Scope
@@ -10,7 +11,8 @@ This threat model covers the FastAPI backend, React/Vite frontend, PostgreSQL, R
 - JWT and refresh tokens
 - Organization membership and role assignments
 - Tenant question banks and competition configuration
-- AI provider API credentials
+- AI provid
+er API credentials
 - Uploaded documents and extracted source text
 - Live competition sessions and answer/score data
 - WebSocket event streams and participant identity

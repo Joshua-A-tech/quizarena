@@ -1308,7 +1308,11 @@ export default function Workspace() {
                             </Button>
                             <Button
                               variant="secondary"
-                              onClick={() => navigate(`/arena/${session.id}?spectator=1`)}
+                              onClick={() =>
+                                navigate(
+                                  `/arena/${session.id}?spectator=1&title=${encodeURIComponent(selectedCompetition.title)}`
+                                )
+                              }
                             >
                               Open arena
                             </Button>
