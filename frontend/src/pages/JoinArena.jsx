@@ -45,6 +45,7 @@ export default function JoinArena() {
     try {
       const r = await api.post(`/public/competitions/${competition.code}/register`, { display_name: displayName })
       localStorage.setItem('qa_participant_token', r.data.participant_token)
+      localStorage.setItem('qa_display_name', r.data.display_name || displayName.trim())
       const sessionId = r.data.session_id || competition.session_id
       localStorage.setItem('qa_session_id', sessionId || '')
       if (sessionId) navigate(`/arena/${sessionId}?title=${encodeURIComponent(competition.title)}`)
