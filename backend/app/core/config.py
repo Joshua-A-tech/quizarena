@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 14
     participant_token_expire_hours: int = 24
+    question_transition_seconds: int = 3
     ws_ticket_expire_seconds: int = 60
     password_reset_expire_minutes: int = 30
     rate_limit_enabled: bool = True

@@ -30,6 +30,29 @@ export default function JoinArena() {
       const r = await api.get(`/public/competitions/${code.trim().toUpperCase()}`)
       setCompetition(r.data)
       localStorage.setItem('qa_join_code', r.data.code)
+      const savedToken = localStorage.getItem('qa_participant_token')
+      const savedSessionId = localStorage.getItem('qa_session_id')
+      if (savedToken && r.data.session_id) {
+        try {
+          const reconnect = await api.post(
+            `/public/competitions/${r.data.code}/reconnect`,
+            {},
+            { headers: { 'X-Participant-Token': savedToken } },
+          )
+          const restored = reconnect.data
+          localStorage.setItem('qa_display_name', restored.display_name)
+          localStorage.setItem('qa_session_id', restored.session_id || r.data.session_id)
+          navigate(`/arena/${restored.session_id || r.data.session_id}?title=${encodeURIComponent(r.data.title)}`)
+          return
+        } catch (err) {
+          if (err.response?.status === 401 || err.response?.status === 403) {
+            localStorage.removeItem('qa_participant_token')
+          }
+        }
+      } else if (savedSessionId && r.data.session_id === savedSessionId) {
+        navigate(`/arena/${r.data.session_id}?title=${encodeURIComponent(r.data.title)}`)
+        return
+      }
     } catch (err) {
       setCompetition(null)
       setError(errorText(err, 'Competition not found'))
@@ -43,7 +66,11 @@ export default function JoinArena() {
     setError('')
     setLoading(true)
     try {
-      const r = await api.post(`/public/competitions/${competition.code}/register`, { display_name: displayName })
+      const savedToken = localStorage.getItem('qa_participant_token')
+      const r = await api.post(`/public/competitions/${competition.code}/register`, {
+        display_name: displayName,
+        participant_token: savedToken || undefined,
+      })
       localStorage.setItem('qa_participant_token', r.data.participant_token)
       localStorage.setItem('qa_display_name', r.data.display_name || displayName.trim())
       const sessionId = r.data.session_id || competition.session_id

@@ -70,7 +70,7 @@ class ScoringConfig(BaseModel):
 class CompetitionCreate(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     description: Optional[str] = None
-    question_time_limit: int = Field(default=30, ge=5, le=180)
+    question_time_limit: int = Field(default=20, ge=5, le=180)
     scoring_config: Optional[ScoringConfig] = None
 
 
@@ -105,7 +105,7 @@ class QuestionUpdate(BaseModel):
 class AttachQuestion(BaseModel):
     question_id: str
     sequence: Optional[int] = Field(default=None, ge=1)
-    time_limit_seconds: int = Field(default=30, ge=5, le=180)
+    time_limit_seconds: int = Field(default=20, ge=5, le=180)
 
 
 class ReorderQuestions(BaseModel):
@@ -118,6 +118,7 @@ class SessionCreate(BaseModel):
 
 class ParticipantRegister(BaseModel):
     display_name: str = Field(min_length=2, max_length=80)
+    participant_token: str | None = Field(default=None, max_length=256)
 
 
 class AnswerSubmit(BaseModel):

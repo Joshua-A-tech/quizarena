@@ -8,6 +8,7 @@ A platform-owned, multi-tenant real-time trivia platform built with FastAPI, SQL
 - Refresh token rotation with reuse detection, logout revocation, and password reset flow
 - Competition & question bank CRUD, reordering, search/filtering, customizable `scoring_config`, and immutable per-session question snapshots
 - Guest participant registration with expiring scoped bearer tokens and spectator mode
+- Browser-persistent participant reconnection by hashed, revocable recovery token
 - Live competition sessions (`create`, `start`, `pause`, `resume`, `advance`, `end`, optional `auto_advance`), countdown timers, answer reveal feedback, and final results podium
 - Ticket-authenticated WebSocket delivery with Redis pub/sub fan-out and `since_seq` reconnect replay
 - Server-side answer validation, `ScoreEvent` ledger, hybrid scoring, rate limiting, composite tenant FKs, and PostgreSQL RLS migration

@@ -27,3 +27,9 @@ api.include_router(questions)
 api.include_router(participants)
 api.include_router(sessions)
 api.include_router(ai_router)
+
+
+
+
+
+  

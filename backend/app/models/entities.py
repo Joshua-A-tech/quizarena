@@ -88,7 +88,7 @@ class Competition(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     competition_code: Mapped[str] = mapped_column(String(12), index=True)
     status: Mapped[str] = mapped_column(String(30), default="draft")
-    question_time_limit: Mapped[int] = mapped_column(Integer, default=30)
+    question_time_limit: Mapped[int] = mapped_column(Integer, default=20)
     scoring_config: Mapped[dict] = mapped_column(
         JSON,
         default=lambda: {"base": 10, "speed_max": 5, "streak_step": 2, "streak_cap": 10},
@@ -161,7 +161,7 @@ class CompetitionQuestion(Base):
     competition_id: Mapped[str] = mapped_column(ForeignKey("competitions.id"), index=True)
     question_id: Mapped[str] = mapped_column(ForeignKey("questions.id"))
     sequence: Mapped[int] = mapped_column(Integer)
-    time_limit_seconds: Mapped[int] = mapped_column(Integer, default=30)
+    time_limit_seconds: Mapped[int] = mapped_column(Integer, default=20)
     competition: Mapped[Competition] = relationship(
         back_populates="questions",
         foreign_keys="[CompetitionQuestion.competition_id]",
@@ -209,7 +209,7 @@ class SessionQuestionSnapshot(Base):
     session_id: Mapped[str] = mapped_column(ForeignKey("competition_sessions.id"), index=True)
     question_id: Mapped[str] = mapped_column(String(36), index=True)
     sequence: Mapped[int] = mapped_column(Integer)
-    time_limit_seconds: Mapped[int] = mapped_column(Integer, default=30)
+    time_limit_seconds: Mapped[int] = mapped_column(Integer, default=20)
     question_text: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(String(100), default="General")
     difficulty: Mapped[str] = mapped_column(String(20), default="medium")
@@ -234,6 +234,8 @@ class Participant(Base):
     display_name: Mapped[str] = mapped_column(String(80))
     token_hash: Mapped[str] = mapped_column(String(64), index=True)
     registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    token_revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ParticipantAnswer(Base):

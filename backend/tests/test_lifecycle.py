@@ -165,6 +165,13 @@ def test_full_competition_lifecycle_with_snapshots_and_scoring(client):
     p1_token = p1.json()["participant_token"]
     dup = client.post(f"/api/v1/public/competitions/{comp_code}/register", json={"display_name": "playerone"})
     assert dup.status_code == 409
+    reconnected = client.post(
+        f"/api/v1/public/competitions/{comp_code}/register",
+        json={"display_name": "playerone", "participant_token": p1_token},
+    )
+    assert reconnected.status_code == 201
+    assert reconnected.json()["participant_id"] == p1.json()["participant_id"]
+    assert reconnected.json()["reconnected"] is True
 
     p2 = client.post(f"/api/v1/public/competitions/{comp_code}/register", json={"display_name": "PlayerTwo"})
     assert p2.status_code == 201

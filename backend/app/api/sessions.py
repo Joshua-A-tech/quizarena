@@ -56,8 +56,15 @@ def participant_from_token(token: str, db: Session) -> Participant:
     participant = db.query(Participant).filter_by(token_hash=hashed).first()
     if not participant:
         raise HTTPException(401, "Invalid participant token")
+    if participant.token_revoked_at:
+        raise HTTPException(401, "Participant token revoked")
+    expires_at = ensure_utc(participant.token_expires_at)
     reg_at = ensure_utc(participant.registered_at)
-    if reg_at and datetime.now(timezone.utc) > reg_at + timedelta(hours=settings.participant_token_expire_hours):
+    now = datetime.now(timezone.utc)
+    if (
+        (expires_at and now > expires_at)
+        or (reg_at and now > reg_at + timedelta(hours=settings.participant_token_expire_hours))
+    ):
         raise HTTPException(401, "Participant token expired")
     return participant
 
@@ -131,6 +138,44 @@ def public_competition(competition_code: str, db: Session = Depends(get_db)):
     }
 
 
+def _participant_reconnect_payload(
+    db: Session,
+    participant: Participant,
+    competition: Competition,
+    session: CompetitionSession | None,
+) -> dict:
+    score = None
+    rank = None
+    if session:
+        score_row = db.query(ParticipantScore).filter_by(
+            session_id=session.id,
+            participant_id=participant.id,
+        ).first()
+        if score_row:
+            leaderboard = _leaderboard_rows(db, session.id)
+            rank_row = next(
+                (row for row in leaderboard if row["display_name"] == participant.display_name),
+                None,
+            )
+            rank = rank_row["rank"] if rank_row else None
+            score = {
+                "total_points": score_row.total_points,
+                "correct_answers": score_row.correct_answers,
+                "current_streak": score_row.current_streak,
+                "longest_streak": score_row.longest_streak,
+            }
+    return {
+        "participant_id": participant.id,
+        "display_name": participant.display_name,
+        "participant_token": None,
+        "session_id": session.id if session else None,
+        "session_status": session.status if session else None,
+        "reconnected": True,
+        "score": score,
+        "rank": rank,
+    }
+
+
 @participants.post(
     "/{competition_code}/register",
     status_code=201,
@@ -149,18 +194,41 @@ def register_participant(competition_code: str, data: ParticipantRegister, db: S
     clean_name = data.display_name.strip()
     if len(clean_name) < 2:
         raise HTTPException(422, "Display name must be at least 2 characters")
+    session = (
+        db.query(CompetitionSession)
+        .filter_by(competition_id=comp.id)
+        .order_by(CompetitionSession.started_at.desc().nullslast(), CompetitionSession.id.desc())
+        .first()
+    )
+    if data.participant_token:
+        try:
+            participant = participant_from_token(data.participant_token, db)
+        except HTTPException as exc:
+            raise exc
+        if participant.competition_id != comp.id or participant.organization_id != comp.organization_id:
+            raise HTTPException(403, "Participant token does not belong to this competition")
+        payload = _participant_reconnect_payload(db, participant, comp, session)
+        payload["participant_token"] = data.participant_token
+        payload["reconnected"] = True
+        return payload
+
     existing = db.query(Participant).filter(
         Participant.competition_id == comp.id,
         func.lower(Participant.display_name) == clean_name.lower(),
     ).first()
     if existing:
-        raise HTTPException(409, "That display name is already registered")
+        raise HTTPException(
+            409,
+            "That display name is already registered. Use the participant recovery token from this browser "
+            "or ask the organizer to verify your identity.",
+        )
     raw_token = new_participant_token()
     participant = Participant(
         organization_id=comp.organization_id,
         competition_id=comp.id,
         display_name=clean_name,
         token_hash=hash_token(raw_token),
+        token_expires_at=datetime.now(timezone.utc) + timedelta(hours=settings.participant_token_expire_hours),
     )
     db.add(participant)
     try:
@@ -168,12 +236,6 @@ def register_participant(competition_code: str, data: ParticipantRegister, db: S
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "That display name is already registered")
-    session = (
-        db.query(CompetitionSession)
-        .filter_by(competition_id=comp.id)
-        .order_by(CompetitionSession.started_at.desc().nullslast(), CompetitionSession.id.desc())
-        .first()
-    )
     db.commit()
     db.refresh(participant)
     return {
@@ -182,7 +244,39 @@ def register_participant(competition_code: str, data: ParticipantRegister, db: S
         "participant_token": raw_token,
         "session_id": session.id if session else None,
         "session_status": session.status if session else None,
+        "reconnected": False,
     }
+
+
+@participants.post(
+    "/{competition_code}/reconnect",
+    dependencies=[Depends(rate_limit("participant_register", settings.rate_limit_register_per_minute))],
+)
+def reconnect_participant(
+    competition_code: str,
+    participant_token: str = Depends(participant_token),
+    db: Session = Depends(get_db),
+):
+    set_tenant_context(db, None)
+    comp = db.query(Competition).filter_by(
+        competition_code=competition_code.upper(),
+        status="published",
+        is_archived=False,
+    ).first()
+    if not comp:
+        raise HTTPException(404, "Competition not found or unavailable")
+    participant = participant_from_token(participant_token, db)
+    if participant.competition_id != comp.id or participant.organization_id != comp.organization_id:
+        raise HTTPException(403, "Participant token does not belong to this competition")
+    session = (
+        db.query(CompetitionSession)
+        .filter_by(competition_id=comp.id)
+        .order_by(CompetitionSession.started_at.desc().nullslast(), CompetitionSession.id.desc())
+        .first()
+    )
+    payload = _participant_reconnect_payload(db, participant, comp, session)
+    payload["participant_token"] = participant_token
+    return payload
 
 
 @sessions.post("/competitions/{competition_id}/create")
@@ -337,7 +431,11 @@ async def advance_question(session_id: str, db: Session = Depends(get_db), user=
 
 
 @sessions.get("/{session_id}/state")
-def session_state(session_id: str, db: Session = Depends(get_db)):
+def session_state(
+    session_id: str,
+    p_token: str | None = Depends(optional_participant_token),
+    db: Session = Depends(get_db),
+):
     session = db.get(CompetitionSession, session_id)
     if not session:
         raise HTTPException(404, "Session not found")
@@ -352,7 +450,7 @@ def session_state(session_id: str, db: Session = Depends(get_db)):
         if session.current_question_id
         else 0
     )
-    return {
+    result = {
         "session_id": session.id,
         "competition_id": session.competition_id,
         "status": session.status,
@@ -365,6 +463,42 @@ def session_state(session_id: str, db: Session = Depends(get_db)):
         "auto_advance": session.auto_advance,
         "event_seq": session.event_seq or 0,
     }
+    if p_token:
+        try:
+            participant = participant_from_token(p_token, db)
+        except HTTPException:
+            participant = None
+        if participant and participant.competition_id == session.competition_id:
+            score = db.query(ParticipantScore).filter_by(
+                session_id=session.id,
+                participant_id=participant.id,
+            ).first()
+            answer = None
+            if session.current_question_id:
+                answer = db.query(ParticipantAnswer).filter_by(
+                    session_id=session.id,
+                    participant_id=participant.id,
+                    question_id=session.current_question_id,
+                ).first()
+            leaderboard = _leaderboard_rows(db, session.id)
+            rank_row = next(
+                (row for row in leaderboard if row["display_name"] == participant.display_name),
+                None,
+            )
+            result["participant"] = {
+                "participant_id": participant.id,
+                "display_name": participant.display_name,
+                "score": {
+                    "total_points": score.total_points if score else 0,
+                    "correct_answers": score.correct_answers if score else 0,
+                    "current_streak": score.current_streak if score else 0,
+                    "longest_streak": score.longest_streak if score else 0,
+                },
+                "rank": rank_row["rank"] if rank_row else None,
+                "has_answered_current": answer is not None,
+                "submitted_option_id": answer.selected_option_id if answer else None,
+            }
+    return result
 
 
 @sessions.get("/{session_id}/participants")
@@ -473,7 +607,7 @@ async def submit_answer(
         .filter_by(session_id=session.id, question_id=session.current_question_id)
         .first()
     )
-    time_limit_seconds = 30
+    time_limit_seconds = 20
     is_correct = False
     if snap:
         opt = next((o for o in snap.options_json if o["id"] == data.selected_option_id), None)
